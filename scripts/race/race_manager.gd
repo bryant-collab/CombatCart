@@ -89,18 +89,25 @@ func _spawn_track_hazards_and_caches() -> void:
 
 	# 2 Fragile Salt-Crust Bridges (crack under leader or collapse under Bridge-Buster Mortar!)
 	for br_idx in track.bridge_sample_indices:
+		var br_pos := track.get_sample_position(br_idx)
 		var br_tang := track.get_sample_tangent(br_idx)
+		var br_right := track.get_sample_right(br_idx)
+		var br_up := track.get_sample_up(br_idx)
+		var br_basis := Basis(-br_right, br_up, br_tang).orthonormalized()
 		var bridge := WastelandHazards.FragileBridge.new()
-		bridge.setup(track.get_sample_position(br_idx), atan2(br_tang.x, br_tang.z))
+		bridge.setup(br_pos + br_up * 0.04, atan2(br_tang.x, br_tang.z), br_basis)
 		add_child(bridge)
 		fragile_bridges.append(bridge)
 
 	# 2 Chained Shortcut Gates (permanently breached by Shortcut Breacher or Mortar!)
 	for gate_idx in track.gate_sample_indices:
 		var gate_tang := track.get_sample_tangent(gate_idx)
-		var gate_pos := track.get_sample_position(gate_idx) - track.get_sample_right(gate_idx) * 10.0
+		var gate_right := track.get_sample_right(gate_idx)
+		var gate_up := track.get_sample_up(gate_idx)
+		var gate_pos := track.get_sample_position(gate_idx) - gate_right * 10.0
+		var gate_basis := Basis(-gate_right, gate_up, gate_tang).orthonormalized()
 		var gate := WastelandHazards.ChainedGate.new()
-		gate.setup(gate_pos, atan2(gate_tang.x, gate_tang.z))
+		gate.setup(gate_pos, atan2(gate_tang.x, gate_tang.z), gate_basis)
 		add_child(gate)
 		chained_gates.append(gate)
 

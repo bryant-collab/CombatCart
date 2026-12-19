@@ -782,9 +782,12 @@ class DustFrontHazard extends Node3D:
 	var _t: float = 0.0
 	var _sheets: Array[MeshInstance3D] = []
 
-	func setup(p_pos: Vector3, p_yaw: float) -> void:
+	func setup(p_pos: Vector3, p_yaw: float, p_basis: Basis = Basis()) -> void:
 		position = p_pos
-		rotation.y = p_yaw
+		if p_basis != Basis():
+			basis = p_basis.orthonormalized()
+		else:
+			rotation.y = p_yaw
 		var dust_mat := WastelandMaterials.get_dust_front_material()
 
 		# Layered swirling desert haboob veil sheets
@@ -844,9 +847,12 @@ class FragileBridge extends Node3D:
 	var _slab_mat: StandardMaterial3D = null
 	var _fissures: Array[MeshInstance3D] = []
 
-	func setup(p_pos: Vector3, p_yaw: float) -> void:
+	func setup(p_pos: Vector3, p_yaw: float, p_basis: Basis = Basis()) -> void:
 		position = p_pos
-		rotation.y = p_yaw
+		if p_basis != Basis():
+			basis = p_basis.orthonormalized()
+		else:
+			rotation.y = p_yaw
 
 		var rust_mat := WastelandMaterials.get_rusted_steel_material(Color(0.45, 0.24, 0.14), false)
 		var haz_mat := WastelandMaterials.get_hazard_stripe_material()
@@ -943,9 +949,12 @@ class ChainedGate extends Node3D:
 	var _door_right: Node3D = null
 	var _chains_group: Node3D = null
 
-	func setup(p_pos: Vector3, p_yaw: float) -> void:
+	func setup(p_pos: Vector3, p_yaw: float, p_basis: Basis = Basis()) -> void:
 		position = p_pos
-		rotation.y = p_yaw
+		if p_basis != Basis():
+			basis = p_basis.orthonormalized()
+		else:
+			rotation.y = p_yaw
 
 		var rust_mat := WastelandMaterials.get_rusted_steel_material(Color(0.48, 0.24, 0.13), false)
 		var corr_mat := WastelandMaterials.get_rusted_steel_material(Color(0.54, 0.28, 0.15), true)

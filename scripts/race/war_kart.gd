@@ -1005,8 +1005,6 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 		spinout_timer -= dt
 		speed = lerpf(speed, 8.0, clampf(dt * 3.5, 0.0, 1.0))
 		rotation.y += dt * 7.5
-		if rig_root != null:
-			rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.25, dt * 6.0)
 	else:
 		# Track lateral off-road check
 		var off_road := absf(lat_pre) > TrackBuilder.ROAD_WIDTH * 0.55
@@ -1035,10 +1033,6 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 		var speed_factor := clampf(absf(speed) / 14.0, 0.25, 1.0)
 		rotation.y += steer * TURN_SPEED * turn_mult * speed_factor * dt * (1.0 if speed >= 0.0 else -1.0)
 		steering_input = steer
-
-		if rig_root != null:
-			var target_roll := -steer * (0.22 if is_drifting else 0.09) + bank_pre * 0.85
-			rig_root.rotation.z = lerpf(rig_root.rotation.z, target_roll, clampf(dt * 8.0, 0.0, 1.0))
 
 		# Drift Stunt tracking ("Witness Me!")
 		if is_drifting:
@@ -1117,15 +1111,28 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 			global_position.y = surface_y
 	_prev_surface_y = surface_y
 
-	# Pitch rig smoothly along 3D hill grade or airborne trajectory
+	# Align rig smoothly to the 3D road surface normal (banking + hill pitch) so all 4 wheels stay grounded
 	if rig_root != null:
-		var target_pitch := 0.0
+		var target_basis := Basis.IDENTITY
 		if not grounded:
-			target_pitch = clampf(vertical_vel * 0.025, -0.32, 0.32)
+			var air_pitch := clampf(vertical_vel * 0.025, -0.32, 0.32)
+			target_basis = Basis.from_euler(Vector3(air_pitch, 0.0, 0.0))
 		else:
-			var align_sign := 1.0 if forward.dot(Vector3(tang_now.x, 0.0, tang_now.z).normalized()) >= 0.0 else -1.0
-			target_pitch = clampf(asin(clampf(tang_now.y, -0.5, 0.5)) * align_sign, -0.28, 0.28)
-		rig_root.rotation.x = lerpf(rig_root.rotation.x, target_pitch, clampf(dt * 9.0, 0.0, 1.0))
+			var surf_up: Vector3 = surf["normal"]
+			var local_up := (global_transform.basis.inverse() * surf_up).normalized()
+			var local_fwd := Vector3.FORWARD
+			var proj_fwd := (local_fwd - local_up * local_fwd.dot(local_up)).normalized()
+			if proj_fwd.length_squared() < 0.001:
+				proj_fwd = Vector3.FORWARD
+			var proj_right := proj_fwd.cross(local_up).normalized()
+			var ground_basis := Basis(proj_right, local_up, -proj_fwd).orthonormalized()
+			var lean_roll := 0.0
+			if spinout_timer <= 0.0:
+				lean_roll = -steering_input * (0.06 if is_drifting else 0.03)
+			target_basis = (ground_basis * Basis(Vector3.BACK, lean_roll)).orthonormalized()
+		var cur_q := rig_root.transform.basis.orthonormalized().get_rotation_quaternion()
+		var tgt_q := target_basis.get_rotation_quaternion()
+		rig_root.transform.basis = Basis(cur_q.slerp(tgt_q, clampf(dt * 14.0, 0.0, 1.0)))
 
 	# Soft outer canyon wall keep-in-bounds (allowing inner shortcut lane!)
 	var lat_now: float = surf["lateral"]

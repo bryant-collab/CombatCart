@@ -8,6 +8,8 @@ extends Node3D
 
 const ROAD_WIDTH := 18.0
 const SAMPLE_COUNT := 360
+const GROUND_Y := -0.10
+const VIADUCT_MIN_EDGE_Y := 0.55
 
 var track_data: Dictionary = {}
 var sample_points: PackedVector3Array = PackedVector3Array()
@@ -18,6 +20,10 @@ var sample_banks: PackedFloat32Array = PackedFloat32Array()
 var total_length: float = 1.0
 var track_center: Vector3 = Vector3.ZERO
 var track_radius: float = 260.0
+var _road_spatial_grid: Dictionary = {}
+var _road_grid_cell: float = 24.0
+var _track_bounds_min: Vector2 = Vector2.ZERO
+var _track_bounds_max: Vector2 = Vector2.ZERO
 
 # Interactive wasteland elements exposed to RaceManager & WarKart
 var turrets: Array[Node3D] = []
@@ -234,6 +240,8 @@ func _sample_closed_spline(pts: PackedVector3Array) -> void:
 
 	track_center = Vector3((min_v.x + max_v.x) * 0.5, 0.0, (min_v.z + max_v.z) * 0.5)
 	track_radius = maxf(max_v.x - min_v.x, max_v.z - min_v.z) * 0.55
+	_track_bounds_min = Vector2(min_v.x, min_v.z)
+	_track_bounds_max = Vector2(max_v.x, max_v.z)
 
 	# Compute horizontal curvature for natural super-elevation (banked turns!)
 	var raw_curv: PackedFloat32Array = PackedFloat32Array()
@@ -279,25 +287,217 @@ func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) 
 	)
 
 
+func _get_sample_low_edge_y(i: int) -> float:
+	var p := sample_points[i]
+	var r := sample_rights[i] * (ROAD_WIDTH * 0.5)
+	return minf((p - r).y, (p + r).y)
+
+
+func _is_elevated_sample(i: int) -> bool:
+	return _get_sample_low_edge_y(i) > VIADUCT_MIN_EDGE_Y
+
+
+func _build_road_spatial_grid() -> void:
+	_road_spatial_grid.clear()
+	for i in range(SAMPLE_COUNT):
+		var p := sample_points[i]
+		var cx := int(floorf(p.x / _road_grid_cell))
+		var cz := int(floorf(p.z / _road_grid_cell))
+		for ox in range(-1, 2):
+			for oz in range(-1, 2):
+				var key := Vector2i(cx + ox, cz + oz)
+				if not _road_spatial_grid.has(key):
+					_road_spatial_grid[key] = PackedInt32Array()
+				var arr: PackedInt32Array = _road_spatial_grid[key]
+				arr.append(i)
+				_road_spatial_grid[key] = arr
+
+
+func _sample_terrain_cutout(wx: float, wz: float) -> Dictionary:
+	var key := Vector2i(int(floorf(wx / _road_grid_cell)), int(floorf(wz / _road_grid_cell)))
+	if not _road_spatial_grid.has(key):
+		return {"height": GROUND_Y, "under_low_road": false}
+
+	var candidates: PackedInt32Array = _road_spatial_grid[key]
+	var half_w := ROAD_WIDTH * 0.5
+	var cut_inner := half_w + 4.5
+	var cut_outer := half_w + 17.5
+	var best_y := GROUND_Y
+	var under_low_road := false
+	var w_xz := Vector2(wx, wz)
+
+	for idx in candidates:
+		var j := (idx + 1) % SAMPLE_COUNT
+		var p_a := sample_points[idx]
+		var p_b := sample_points[j]
+		var a_xz := Vector2(p_a.x, p_a.z)
+		var ab := Vector2(p_b.x - p_a.x, p_b.z - p_a.z)
+		var ab_len2 := ab.length_squared()
+		var t := clampf((w_xz - a_xz).dot(ab) / ab_len2, 0.0, 1.0) if ab_len2 > 0.0001 else 0.0
+		var closest_xz := a_xz + ab * t
+		var dist := w_xz.distance_to(closest_xz)
+		if dist > cut_outer:
+			continue
+
+		var center := p_a.lerp(p_b, t)
+		var right := sample_rights[idx].lerp(sample_rights[j], t).normalized()
+		var low_edge_y := center.y - absf(right.y) * half_w
+		# Elevated viaduct spans fly above the untouched desert floor
+		if low_edge_y > VIADUCT_MIN_EDGE_Y:
+			continue
+
+		var horiz_r := Vector2(right.x, right.z)
+		var hr_len := horiz_r.length()
+		var lat := ((w_xz - Vector2(center.x, center.z)).dot(horiz_r / hr_len)) if hr_len > 0.001 else 0.0
+		var clamped_lat := clampf(lat, -half_w, half_w)
+		var road_y := center.y + right.y * clamped_lat
+
+		if dist < half_w - 0.35 and absf(lat) < half_w - 0.35 and road_y < GROUND_Y + 0.55:
+			under_low_road = true
+
+		# Carve terrain cleanly below any ground-level or banked-down road surface
+		var ref_y := minf(road_y, low_edge_y) if dist <= cut_inner else road_y
+		if ref_y < GROUND_Y + 0.65:
+			var cut_y := minf(GROUND_Y, ref_y - 0.65)
+			var seg_y := cut_y
+			if dist > cut_inner:
+				var u := (dist - cut_inner) / (cut_outer - cut_inner)
+				var s := u * u * (3.0 - 2.0 * u)
+				seg_y = lerpf(cut_y, GROUND_Y, s)
+			best_y = minf(best_y, seg_y)
+
+	return {"height": best_y, "under_low_road": under_low_road}
+
+
+func get_terrain_height(wx: float, wz: float) -> float:
+	return float(_sample_terrain_cutout(wx, wz)["height"])
+
+
+func _build_sculpted_terrain_mesh() -> ArrayMesh:
+	var margin := 55.0
+	var min_x := _track_bounds_min.x - margin
+	var max_x := _track_bounds_max.x + margin
+	var min_z := _track_bounds_min.y - margin
+	var max_z := _track_bounds_max.y + margin
+
+	var cell_size := 4.5
+	var nx := maxi(16, int(ceilf((max_x - min_x) / cell_size)))
+	var nz := maxi(16, int(ceilf((max_z - min_z) / cell_size)))
+	var step_x := (max_x - min_x) / float(nx)
+	var step_z := (max_z - min_z) / float(nz)
+	var cols := nx + 1
+	var rows := nz + 1
+	var v_count := cols * rows
+
+	var heights := PackedFloat32Array()
+	heights.resize(v_count)
+	var under_road := PackedByteArray()
+	under_road.resize(v_count)
+
+	for gz in range(rows):
+		var wz := min_z + float(gz) * step_z
+		var row_off := gz * cols
+		for gx in range(cols):
+			var wx := min_x + float(gx) * step_x
+			var sample := _sample_terrain_cutout(wx, wz)
+			heights[row_off + gx] = float(sample["height"])
+			under_road[row_off + gx] = 1 if bool(sample["under_low_road"]) else 0
+
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	verts.resize(v_count)
+	norms.resize(v_count)
+	uvs.resize(v_count)
+
+	for gz in range(rows):
+		var wz := min_z + float(gz) * step_z
+		var gz_m := maxi(0, gz - 1)
+		var gz_p := mini(rows - 1, gz + 1)
+		var row_off := gz * cols
+		for gx in range(cols):
+			var wx := min_x + float(gx) * step_x
+			var gx_m := maxi(0, gx - 1)
+			var gx_p := mini(cols - 1, gx + 1)
+			var idx := row_off + gx
+			verts[idx] = Vector3(wx, heights[idx], wz)
+			var dhdx := (heights[row_off + gx_p] - heights[row_off + gx_m]) / (float(gx_p - gx_m) * step_x)
+			var dhdz := (heights[gz_p * cols + gx] - heights[gz_m * cols + gx]) / (float(gz_p - gz_m) * step_z)
+			norms[idx] = Vector3(-dhdx, 1.0, -dhdz).normalized()
+			uvs[idx] = Vector2((wx - track_center.x) / 2400.0 + 0.5, (wz - track_center.z) / 2400.0 + 0.5)
+
+	var indices := PackedInt32Array()
+	for gz in range(nz):
+		var r0 := gz * cols
+		var r1 := (gz + 1) * cols
+		for gx in range(nx):
+			var i00 := r0 + gx
+			var i10 := i00 + 1
+			var i01 := r1 + gx
+			var i11 := i01 + 1
+			# Cut out terrain quads strictly inside the low/banked-down road footprint
+			if under_road[i00] == 1 and under_road[i10] == 1 and under_road[i01] == 1 and under_road[i11] == 1:
+				continue
+			# Clockwise winding when viewed from +Y (Godot front face)
+			indices.append(i00); indices.append(i10); indices.append(i11)
+			indices.append(i00); indices.append(i11); indices.append(i01)
+
+	# Add 4 seamless outer desert skirt quads extending out to +/-1200m around track_center
+	var ext_min_x := track_center.x - 1200.0
+	var ext_max_x := track_center.x + 1200.0
+	var ext_min_z := track_center.z - 1200.0
+	var ext_max_z := track_center.z + 1200.0
+	var skirt_rects := [
+		Rect2(ext_min_x, ext_min_z, ext_max_x - ext_min_x, min_z - ext_min_z), # North
+		Rect2(ext_min_x, max_z, ext_max_x - ext_min_x, ext_max_z - max_z),     # South
+		Rect2(ext_min_x, min_z, min_x - ext_min_x, max_z - min_z),             # West
+		Rect2(max_x, min_z, ext_max_x - max_x, max_z - min_z),                 # East
+	]
+	for rect: Rect2 in skirt_rects:
+		if rect.size.x <= 0.01 or rect.size.y <= 0.01:
+			continue
+		var base_v := verts.size()
+		var p0 := Vector3(rect.position.x, GROUND_Y, rect.position.y)
+		var p1 := Vector3(rect.position.x + rect.size.x, GROUND_Y, rect.position.y)
+		var p2 := Vector3(rect.position.x + rect.size.x, GROUND_Y, rect.position.y + rect.size.y)
+		var p3 := Vector3(rect.position.x, GROUND_Y, rect.position.y + rect.size.y)
+		for pt: Vector3 in [p0, p1, p2, p3]:
+			verts.append(pt)
+			norms.append(Vector3.UP)
+			uvs.append(Vector2((pt.x - track_center.x) / 2400.0 + 0.5, (pt.z - track_center.z) / 2400.0 + 0.5))
+		indices.append(base_v + 0); indices.append(base_v + 1); indices.append(base_v + 2)
+		indices.append(base_v + 0); indices.append(base_v + 2); indices.append(base_v + 3)
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 func _build_ground_and_road() -> void:
 	var track_id: String = track_data.get("id", "rust_canyon")
 	var ground_col: Color = track_data.get("ground_color", Color(0.66, 0.41, 0.22))
 	var road_col: Color = track_data.get("road_color", Color(0.26, 0.22, 0.20))
 
-	# Expanded textured PBR wasteland desert/salt/ash floor covering full 2x circuit
-	var ground_mesh := PlaneMesh.new()
-	ground_mesh.size = Vector2(2400.0, 2400.0)
-	ground_mesh.subdivide_width = 24
-	ground_mesh.subdivide_depth = 24
+	_build_road_spatial_grid()
+
+	# Sculpted PBR wasteland terrain that cuts out / carves cleanly beneath low & banked road sections
+	# while staying flat at desert floor beneath elevated viaduct spans
 	var ground := MeshInstance3D.new()
-	ground.mesh = ground_mesh
+	ground.name = "TerrainMesh"
+	ground.mesh = _build_sculpted_terrain_mesh()
 	var terrain_mat := WastelandMaterials.get_terrain_material(ground_col, track_id).duplicate() as StandardMaterial3D
 	terrain_mat.uv1_scale = Vector3(135.0, 135.0, 1.0)
 	ground.material_override = terrain_mat
-	ground.position = Vector3(track_center.x, -0.10, track_center.z)
 	add_child(ground)
 
 	# Road ribbon mesh with PBR weathered asphalt, painted lane dashes, tire ruts & 3D banking
+	# Note: Godot uses clockwise front-face winding when viewed from above (+sample_ups)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var half_w := ROAD_WIDTH * 0.5
@@ -321,97 +521,146 @@ func _build_ground_and_road() -> void:
 		var v2 := p_b + r_b
 		var v3 := p_b - r_b
 
+		# Clockwise from above (+up): (v0 -> v3 -> v2) and (v0 -> v2 -> v1)
 		st.set_normal(n_a); st.set_uv(Vector2(0.0, v0_uv)); st.add_vertex(v0)
-		st.set_normal(n_a); st.set_uv(Vector2(1.0, v0_uv)); st.add_vertex(v1)
+		st.set_normal(n_b); st.set_uv(Vector2(0.0, v1_uv)); st.add_vertex(v3)
 		st.set_normal(n_b); st.set_uv(Vector2(1.0, v1_uv)); st.add_vertex(v2)
 
 		st.set_normal(n_a); st.set_uv(Vector2(0.0, v0_uv)); st.add_vertex(v0)
 		st.set_normal(n_b); st.set_uv(Vector2(1.0, v1_uv)); st.add_vertex(v2)
-		st.set_normal(n_b); st.set_uv(Vector2(0.0, v1_uv)); st.add_vertex(v3)
+		st.set_normal(n_a); st.set_uv(Vector2(1.0, v0_uv)); st.add_vertex(v1)
 
 	st.generate_tangents()
 	var road_inst := MeshInstance3D.new()
+	road_inst.name = "RoadMesh"
 	road_inst.mesh = st.commit()
 	road_inst.material_override = WastelandMaterials.get_road_material(road_col)
 	add_child(road_inst)
 
-	# Sloped gravel/rock embankment shoulders (blend down to ground) + solid viaduct deck undersides
+	# Sloped gravel/rock embankment shoulders (blend seamlessly into carved terrain)
+	# + solid 3D concrete viaduct box-girder deck (curbs, side walls & underside belly) on elevated spans
 	var sh_st := SurfaceTool.new()
 	sh_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var deck_st := SurfaceTool.new()
 	deck_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var outer_w := half_w + 3.4
-	for side: float in [-1.0, 1.0]:
-		for i in range(SAMPLE_COUNT):
-			var j := (i + 1) % SAMPLE_COUNT
-			var p_a := sample_points[i]
-			var p_b := sample_points[j]
-			var r_a := sample_rights[i] * side
-			var r_b := sample_rights[j] * side
+	var outer_w := half_w + 4.2
+	var curb_w := half_w + 1.65
+	var deck_h := 1.05
 
-			var in_a := p_a + r_a * (half_w - 0.12) + sample_ups[i] * 0.02
-			var in_b := p_b + r_b * (half_w - 0.12) + sample_ups[j] * 0.02
+	for i in range(SAMPLE_COUNT):
+		var j := (i + 1) % SAMPLE_COUNT
+		var p_a := sample_points[i]
+		var p_b := sample_points[j]
+		var elev_a := _is_elevated_sample(i)
+		var elev_b := _is_elevated_sample(j)
+		var v0 := float(i) * 0.25
+		var v1 := float(i + 1) * 0.25
 
-			if p_a.y > 1.35 or p_b.y > 1.35:
-				# Elevated viaduct concrete deck curb & side girder wall
-				var out_a := p_a + r_a * (half_w + 1.15) - Vector3(0, 0.85, 0)
-				var out_b := p_b + r_b * (half_w + 1.15) - Vector3(0, 0.85, 0)
-				var nrm := r_a.normalized()
-				deck_st.set_normal(nrm)
-				if side > 0.0:
-					_uv_quad(deck_st, in_a, out_a, out_b, in_b, float(i) * 0.25, float(i + 1) * 0.25)
-				else:
-					_uv_quad(deck_st, out_a, in_a, in_b, out_b, float(i) * 0.25, float(i + 1) * 0.25)
-			else:
-				# Ground-level sloped berm embankment blending road into desert floor
+		if elev_a or elev_b:
+			# Solid concrete viaduct deck: top curbs, outer girder walls & underside belly
+			var tl_a := p_a - sample_rights[i] * curb_w + sample_ups[i] * 0.02
+			var tl_b := p_b - sample_rights[j] * curb_w + sample_ups[j] * 0.02
+			var tli_a := p_a - sample_rights[i] * (half_w - 0.12) + sample_ups[i] * 0.02
+			var tli_b := p_b - sample_rights[j] * (half_w - 0.12) + sample_ups[j] * 0.02
+			var tri_a := p_a + sample_rights[i] * (half_w - 0.12) + sample_ups[i] * 0.02
+			var tri_b := p_b + sample_rights[j] * (half_w - 0.12) + sample_ups[j] * 0.02
+			var tr_a := p_a + sample_rights[i] * curb_w + sample_ups[i] * 0.02
+			var tr_b := p_b + sample_rights[j] * curb_w + sample_ups[j] * 0.02
+			var bl_a := p_a - sample_rights[i] * (curb_w - 0.45) - sample_ups[i] * deck_h
+			var bl_b := p_b - sample_rights[j] * (curb_w - 0.45) - sample_ups[j] * deck_h
+			var br_a := p_a + sample_rights[i] * (curb_w - 0.45) - sample_ups[i] * deck_h
+			var br_b := p_b + sample_rights[j] * (curb_w - 0.45) - sample_ups[j] * deck_h
+
+			# Left & right top curbs (CW from +up)
+			_uv_quad(deck_st, tl_a, tl_b, tli_b, tli_a, v0, v1)
+			_uv_quad(deck_st, tri_a, tri_b, tr_b, tr_a, v0, v1)
+			# Left & right outer girder walls (CW from outside)
+			_uv_quad(deck_st, bl_a, bl_b, tl_b, tl_a, v0, v1)
+			_uv_quad(deck_st, tr_a, tr_b, br_b, br_a, v0, v1)
+			# Solid underside belly (CW from below)
+			_uv_quad(deck_st, br_a, br_b, bl_b, bl_a, v0, v1)
+		else:
+			# Ground-level / terrain-cutout sloped gravel embankment shoulders
+			for side: float in [-1.0, 1.0]:
+				var r_a := sample_rights[i] * side
+				var r_b := sample_rights[j] * side
+				var in_a := p_a + r_a * (half_w - 0.14) + sample_ups[i] * 0.015
+				var in_b := p_b + r_b * (half_w - 0.14) + sample_ups[j] * 0.015
 				var out_a := p_a + r_a * outer_w
-				out_a.y = -0.10
+				out_a.y = get_terrain_height(out_a.x, out_a.z) - 0.14
 				var out_b := p_b + r_b * outer_w
-				out_b.y = -0.10
-				var nrm := (Vector3.UP + r_a * 0.22).normalized()
-				sh_st.set_normal(nrm)
+				out_b.y = get_terrain_height(out_b.x, out_b.z) - 0.14
 				if side > 0.0:
-					_uv_quad(sh_st, in_a, out_a, out_b, in_b, float(i) * 0.25, float(i + 1) * 0.25)
+					_uv_quad(sh_st, in_a, in_b, out_b, out_a, v0, v1)
 				else:
-					_uv_quad(sh_st, out_a, in_a, in_b, out_b, float(i) * 0.25, float(i + 1) * 0.25)
+					_uv_quad(sh_st, out_a, out_b, in_b, in_a, v0, v1)
 
+	sh_st.generate_normals()
 	var shoulder_inst := MeshInstance3D.new()
+	shoulder_inst.name = "ShoulderMesh"
 	shoulder_inst.mesh = sh_st.commit()
 	shoulder_inst.material_override = WastelandMaterials.get_concrete_material(ground_col.lerp(road_col, 0.45))
 	add_child(shoulder_inst)
 
 	var conc_mat := WastelandMaterials.get_concrete_material()
+	deck_st.generate_normals()
 	var deck_inst := MeshInstance3D.new()
+	deck_inst.name = "ViaductDeckMesh"
 	deck_inst.mesh = deck_st.commit()
 	deck_inst.material_override = conc_mat
 	add_child(deck_inst)
 
 	# Heavy concrete & rusted-steel viaduct support piers beneath elevated highway spans!
+	# Cross-beam caps match road banking so supports sit cleanly underneath the deck (never poking through).
 	var rust_mat := WastelandMaterials.get_rusted_steel_material(Color(0.46, 0.24, 0.13), false)
 	var corr_mat := WastelandMaterials.get_rusted_steel_material(Color(0.56, 0.30, 0.15), true)
 	var haz_mat := WastelandMaterials.get_hazard_stripe_material()
 
 	for i in range(0, SAMPLE_COUNT, 4):
-		var p := sample_points[i]
-		if p.y < 1.35:
+		if not _is_elevated_sample(i):
 			continue
+		var p := sample_points[i]
 		var tang := sample_tangents[i]
+		var right := sample_rights[i]
+		var up := sample_ups[i]
 		var yaw := atan2(tang.x, tang.z)
-		var pier_root := Node3D.new()
-		pier_root.position = Vector3(p.x, 0.0, p.z)
-		pier_root.rotation.y = yaw
-		add_child(pier_root)
 
-		var pier_h := p.y - 0.35
-		# Concrete cross-beam cap supporting the highway deck
-		_add_box(pier_root, Vector3(ROAD_WIDTH + 1.8, 0.85, 1.55), Vector3(0, p.y - 0.55, 0), conc_mat)
-		# Twin heavy concrete columns down to the desert floor
+		# Bank-matched concrete cross-beam cap flush beneath the viaduct underside
+		var cap_node := Node3D.new()
+		cap_node.basis = Basis(-right, up, tang).orthonormalized()
+		cap_node.position = p - up * (deck_h + 0.36)
+		add_child(cap_node)
+		_add_box(cap_node, Vector3(ROAD_WIDTH + 2.4, 0.78, 1.65), Vector3.ZERO, conc_mat)
+
+		# Twin vertical concrete columns reaching from terrain floor up to each side of the tilted cap
+		var col_tops: Array[Vector3] = []
+		var min_col_h := 999.0
 		for sx: float in [-1.0, 1.0]:
-			_add_box(pier_root, Vector3(1.65, pier_h + 0.4, 1.65), Vector3(sx * (half_w - 2.2), pier_h * 0.5 - 0.15, 0), conc_mat)
-			_add_box(pier_root, Vector3(2.35, 0.55, 2.35), Vector3(sx * (half_w - 2.2), 0.18, 0), rust_mat)
+			var col_top := (p - up * (deck_h + 0.45)) + right * (sx * (half_w - 2.2))
+			col_tops.append(col_top)
+			var terr_y := get_terrain_height(col_top.x, col_top.z)
+			var base_y := terr_y - 0.35
+			var col_h := col_top.y - base_y
+			if col_h <= 0.35:
+				continue
+			min_col_h = minf(min_col_h, col_h)
+
+			var col_root := Node3D.new()
+			col_root.position = Vector3(col_top.x, 0.0, col_top.z)
+			col_root.rotation.y = yaw
+			add_child(col_root)
+			_add_box(col_root, Vector3(1.65, col_h, 1.65), Vector3(0.0, base_y + col_h * 0.5, 0.0), conc_mat)
+			_add_box(col_root, Vector3(2.35, 0.55, 2.35), Vector3(0.0, terr_y + 0.22, 0.0), rust_mat)
+
 		# Cross-bracing steel girder on tall piers
-		if pier_h > 4.8:
-			var brace := _add_box(pier_root, Vector3(ROAD_WIDTH - 4.2, 0.45, 0.45), Vector3(0, pier_h * 0.5, 0), rust_mat)
+		if col_tops.size() == 2 and min_col_h > 4.4:
+			var mid_xz := (col_tops[0] + col_tops[1]) * 0.5
+			var brace_y := GROUND_Y + min_col_h * 0.5
+			var brace_root := Node3D.new()
+			brace_root.position = Vector3(mid_xz.x, brace_y, mid_xz.z)
+			brace_root.rotation.y = yaw
+			add_child(brace_root)
+			var brace := _add_box(brace_root, Vector3(ROAD_WIDTH - 4.2, 0.45, 0.45), Vector3.ZERO, rust_mat)
 			brace.rotation_degrees.z = 16.0 if (i % 8 == 0) else -16.0
 
 	# Roadside rusted scrap-steel guardrail posts + corrugated rail segments + hazard caps
@@ -430,13 +679,13 @@ func _build_ground_and_road() -> void:
 		var next_i := (i + 6) % SAMPLE_COUNT
 		var p_next := sample_points[next_i]
 		var r_next := sample_rights[next_i]
-		var is_elevated := p.y > 1.35 or p_next.y > 1.35
+		var is_elevated := _is_elevated_sample(i) or _is_elevated_sample(next_i)
 
 		for side: float in [-1.0, 1.0]:
 			if side < 0.0 and _is_near_any_gate(i, 9):
 				continue
-			var pos_a := p + right * (half_w + 1.35) * side
-			var pos_b := p_next + r_next * (half_w + 1.35) * side
+			var pos_a := p + right * (half_w + 1.15) * side
+			var pos_b := p_next + r_next * (half_w + 1.15) * side
 
 			var post_node := Node3D.new()
 			post_node.position = pos_a
@@ -889,10 +1138,11 @@ func _build_scenery(rng: RandomNumberGenerator) -> void:
 		var idx := int(SAMPLE_COUNT * frac) % SAMPLE_COUNT
 		var p := sample_points[idx]
 		var tang := sample_tangents[idx]
-		var yaw := atan2(tang.x, tang.z)
+		var right := sample_rights[idx]
+		var up := sample_ups[idx]
 		var arch := Node3D.new()
 		arch.position = p
-		arch.rotation.y = yaw
+		arch.basis = Basis(-right, up, tang).orthonormalized()
 		add_child(arch)
 
 		var leg_x := ROAD_WIDTH * 0.5 + 2.1
@@ -967,6 +1217,7 @@ func _build_scenery(rng: RandomNumberGenerator) -> void:
 		var pos := Vector3(base_p.x, 0.0, base_p.z) + Vector3(sample_rights[idx].x, 0.0, sample_rights[idx].z).normalized() * lat_dist * side
 		if _min_dist_to_track(pos) < ROAD_WIDTH * 0.5 + 3.4:
 			continue
+		pos.y = get_terrain_height(pos.x, pos.z)
 		var prop_type := rng.randi_range(0, 3)
 		if prop_type == 0:
 			for d in range(3):

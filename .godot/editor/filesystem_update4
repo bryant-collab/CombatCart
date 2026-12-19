@@ -1,0 +1,5 @@
+res://scripts/race/hazards.gd
+res://scripts/race/race_manager.gd
+res://scripts/race/track_builder.gd
+res://scripts/race/war_kart.gd
+res://tests/smoke_test.gd

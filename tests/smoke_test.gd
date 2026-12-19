@@ -38,7 +38,32 @@ func _ready() -> void:
 	# Immediate follow-up hit must be blocked by No Stun-Lock Blender invuln!
 	var hit2 := k1.take_hit(true)
 	assert(hit2["blocked_by_invuln"], "Expected post-hit invuln to block stun-lock")
-	print("[PASS] RaceManager simulation + Welded Armor + No Stun-Lock Blender verified")
+
+	# Verify FragileBridges align flush with the banked & pitched road surface
+	for bi in range(race.fragile_bridges.size()):
+		var br_idx: int = race.track.bridge_sample_indices[bi]
+		var br_up: Vector3 = race.fragile_bridges[bi].global_transform.basis.y.normalized()
+		var road_up: Vector3 = race.track.get_sample_up(br_idx)
+		assert(br_up.dot(road_up) > 0.999, "FragileBridge up vector does not match banked road normal")
+
+	# Verify WarKart rig_root aligns to banked road normal (all 4 wheels stay grounded!)
+	var banked_idx := 118
+	var bp := race.track.get_sample_position(banked_idx)
+	var bt := race.track.get_sample_tangent(banked_idx)
+	k1.global_position = bp
+	k1.global_transform.basis = Basis.looking_at(Vector3(bt.x, 0.0, bt.z).normalized(), Vector3.UP)
+	k1.track_sample_idx = banked_idx
+	k1.grounded = true
+	k1.speed = 0.0
+	k1.steering_input = 0.0
+	k1.spinout_timer = 0.0
+	var empty_karts: Array[WarKart] = []
+	for _step in range(15):
+		k1.step_race(0.05, race.track, true, empty_karts, [])
+	var surf_bank := race.track.get_road_surface(k1.global_position, k1.track_sample_idx)
+	var rig_up: Vector3 = k1.rig_root.global_transform.basis.y.normalized()
+	assert(rig_up.dot(surf_bank["normal"]) > 0.99, "WarKart rig_root did not align to banked road normal! dot=" + str(rig_up.dot(surf_bank["normal"])))
+	print("[PASS] RaceManager simulation + Welded Armor + Banked Kart & Bridge Alignment verified")
 
 	race._finalize_race()
 	race.queue_free()
@@ -88,6 +113,22 @@ func _ready() -> void:
 		assert(tb.geyser_spawn_data.size() >= 4, "Expected flame geysers for " + td["id"])
 		var surf := tb.get_road_surface(tb.sample_points[45], 45)
 		assert(absf(float(surf["height"]) - tb.sample_points[45].y) < 0.25, "get_road_surface height mismatch")
+		# Verify road ribbon has upward CW winding (visible from above) and terrain never clips above road
+		var road_mi: MeshInstance3D = tb.get_node("RoadMesh")
+		var road_verts: PackedVector3Array = road_mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for ti in range(0, road_verts.size(), 3):
+			var face_n := (road_verts[ti + 2] - road_verts[ti]).cross(road_verts[ti + 1] - road_verts[ti]).normalized()
+			assert(face_n.y > 0.5, "Road triangle has inverted winding on " + td["id"])
+		var half_w := TrackBuilder.ROAD_WIDTH * 0.5
+		for i in range(0, tb.sample_points.size(), 3):
+			var sp := tb.sample_points[i]
+			var sr := tb.sample_rights[i]
+			var su := tb.sample_ups[i]
+			for lat: float in [-half_w, 0.0, half_w]:
+				var pt: Vector3 = sp + sr * lat + su * 0.03
+				var th := tb.get_terrain_height(pt.x, pt.z)
+				assert(pt.y - th >= 0.08, "Terrain clipped through road on " + td["id"])
+		assert(tb.get_node("ViaductDeckMesh") != null, "Expected solid ViaductDeckMesh on " + td["id"])
 		print("[TRACK] %s: length=%.1fm, max_elev=%.1fm, max_bank=%.1f deg, pads=%d, ramps=%d" % [
 			td["id"], tb.total_length, max_y, rad_to_deg(max_bank), tb.boost_pads.size(), tb.ramp_zones.size()
 		])

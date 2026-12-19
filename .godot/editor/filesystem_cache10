@@ -1,5 +1,5 @@
 78098b89c88a74ebe8c20117b8754620
-::res://::1797707933
+::res://::1797708829
 brainstorm.md::TextFile::-1::1797696083::0::1::::<><><>0<>0<><>::
 ::res://assets/::1797700670
 ::res://assets/models/::1797700299
@@ -49,7 +49,7 @@ network_manager.gd::GDScript::2258591779197871229::1797696286::0::1::::<>Node<><
 hazards.gd::GDScript::1407345784098708640::1797702348::0::1::::WastelandHazards<>Node<><>0<>0<><>::
 model_library.gd::GDScript::4910801137745208079::1797700138::0::1::::ModelLibrary<>RefCounted<><>0<>0<><>::
 race_manager.gd::GDScript::8146269829762341728::1797705512::0::1::::RaceManager<>Node3D<><>0<>0<><>::
-track_builder.gd::GDScript::4124161709150671134::1797702312::0::1::::TrackBuilder<>Node3D<><>0<>0<><>::
+track_builder.gd::GDScript::4124161709150671134::1797708647::0::1::::TrackBuilder<>Node3D<><>0<>0<><>::
 war_kart.gd::GDScript::2913172218253224454::1797702377::0::1::::WarKart<>Node3D<><>0<>0<><>::
 wasteland_materials.gd::GDScript::946920144711678658::1797701237::0::1::::WastelandMaterials<>RefCounted<><>0<>0<><>::
 wasteland_vfx.gd::GDScript::4920394541007768086::1797701237::0::1::::WastelandVFX<>RefCounted<><>0<>0<><>::
@@ -62,5 +62,5 @@ options_menu.gd::GDScript::883214416592751614::1797705475::0::1::::OptionsMenu<>
 receipt_screen.gd::GDScript::8215258500957993884::1797696618::0::1::::ReceiptScreen<>Control<><>0<>0<><>::
 ui_theme.gd::GDScript::4656250474301397334::1797701570::0::1::::WastelandUI<>RefCounted<><>0<>0<><>::
 ::res://tests/::1797696877
-smoke_test.gd::GDScript::1545867281744052336::1797705531::0::1::::<>Node<><>0<>0<><>::
+smoke_test.gd::GDScript::1545867281744052336::1797708680::0::1::::<>Node<><>0<>0<><>::
 smoke_test.tscn::PackedScene::-1::1797696781::0::1::::<><><>0<>0<><>::res://tests/smoke_test.gd
