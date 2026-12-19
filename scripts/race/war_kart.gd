@@ -37,6 +37,9 @@ var spinout_timer: float = 0.0
 var invuln_timer: float = 0.0 # No Stun-Lock Blender!
 var flare_shield_timer: float = 0.0
 var harpoon_boost_timer: float = 0.0
+var boost_pad_timer: float = 0.0
+var _boost_pad_cd: float = 0.0
+var _prev_surface_y: float = 0.0
 
 # Weapon cooldowns
 var cd_front: float = 0.0
@@ -940,13 +943,15 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 	if invuln_timer > 0.0: invuln_timer -= dt
 	if flare_shield_timer > 0.0: flare_shield_timer -= dt
 	if harpoon_boost_timer > 0.0: harpoon_boost_timer -= dt
+	if boost_pad_timer > 0.0: boost_pad_timer -= dt
+	if _boost_pad_cd > 0.0: _boost_pad_cd -= dt
 
 	# Post-hit invulnerability visual flash (No Stun-Lock Blender!)
 	if rig_root != null:
 		rig_root.visible = true if invuln_timer <= 0.0 else (fmod(invuln_timer, 0.16) > 0.07)
 
 	# Nitro blue plasma flame visuals + spinning sawblade + rear tire dust
-	var flaming := nitro_active_timer > 0.0 or harpoon_boost_timer > 0.0
+	var flaming := nitro_active_timer > 0.0 or harpoon_boost_timer > 0.0 or boost_pad_timer > 0.0
 	for fl in _nitro_flames:
 		fl.visible = flaming
 		if flaming:
@@ -990,6 +995,11 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 	if want_nitro:
 		try_use_nitro()
 
+	# Query 3D road surface before steering/speed update
+	var surf_pre := track.get_road_surface(global_position, track_sample_idx)
+	var lat_pre: float = surf_pre["lateral"]
+	var bank_pre: float = surf_pre["bank"]
+
 	# Spinout overrides steering briefly
 	if spinout_timer > 0.0:
 		spinout_timer -= dt
@@ -999,11 +1009,11 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 			rig_root.rotation.z = lerpf(rig_root.rotation.z, 0.25, dt * 6.0)
 	else:
 		# Track lateral off-road check
-		var lat := track.get_lateral_offset(global_position, track_sample_idx)
-		var off_road := absf(lat) > TrackBuilder.ROAD_WIDTH * 0.55
+		var off_road := absf(lat_pre) > TrackBuilder.ROAD_WIDTH * 0.55
 		var off_road_mult := 0.92 if loadout.get("knobby_tires", false) else 0.72
 
-		var max_spd := NITRO_MAX_SPEED if (nitro_active_timer > 0.0 or harpoon_boost_timer > 0.0) else BASE_MAX_SPEED
+		var boosted := nitro_active_timer > 0.0 or harpoon_boost_timer > 0.0 or boost_pad_timer > 0.0
+		var max_spd := NITRO_MAX_SPEED if boosted else BASE_MAX_SPEED
 		if slipstream_timer > 0.0:
 			max_spd += 7.0
 		if slow_timer > 0.0:
@@ -1011,8 +1021,8 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 		if off_road:
 			max_spd *= off_road_mult
 
-		if nitro_active_timer > 0.0 or harpoon_boost_timer > 0.0:
-			speed = move_toward(speed, max_spd, ACCEL * 2.4 * dt)
+		if boosted:
+			speed = move_toward(speed, max_spd, ACCEL * 2.5 * dt)
 		elif throttle > 0.05:
 			speed = move_toward(speed, max_spd * throttle, ACCEL * dt)
 		elif throttle < -0.05:
@@ -1027,7 +1037,7 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 		steering_input = steer
 
 		if rig_root != null:
-			var target_roll := -steer * (0.22 if is_drifting else 0.09)
+			var target_roll := -steer * (0.22 if is_drifting else 0.09) + bank_pre * 0.85
 			rig_root.rotation.z = lerpf(rig_root.rotation.z, target_roll, clampf(dt * 8.0, 0.0, 1.0))
 
 		# Drift Stunt tracking ("Witness Me!")
@@ -1046,37 +1056,84 @@ func step_race(dt: float, track: TrackBuilder, race_active: bool, all_karts: Arr
 	forward = forward.normalized()
 	global_position += forward * speed * dt
 
-	# Ramp launch check
+	# Query updated 3D road surface at new XZ position
+	var surf := track.get_road_surface(global_position, track_sample_idx)
+	track_sample_idx = surf["sample_idx"]
+	var surface_y: float = surf["height"]
+	var tang_now: Vector3 = surf["tangent"]
+
+	# Split-lane roadblock obstacle deflection
+	if grounded:
+		for obs in track.road_obstacles:
+			var obs_pos: Vector3 = obs["pos"]
+			var d_vec := Vector3(global_position.x - obs_pos.x, 0.0, global_position.z - obs_pos.z)
+			var d_len := d_vec.length()
+			var min_r: float = float(obs["radius"]) + 1.1
+			if d_len < min_r and d_len > 0.01:
+				var push := d_vec.normalized() * (min_r - d_len)
+				global_position.x += push.x
+				global_position.z += push.z
+				speed *= 0.78
+				if get_parent() != null:
+					WastelandVFX.spawn_sparks(get_parent(), global_position + Vector3(0, 0.8, 0), 8)
+
+	# Wasteland Nitro Grate boost pad trigger
+	if grounded and _boost_pad_cd <= 0.0:
+		for bp in track.boost_pads:
+			if global_position.distance_to(bp["pos"]) < float(bp["radius"]):
+				boost_pad_timer = maxf(boost_pad_timer, float(bp["duration"]))
+				_boost_pad_cd = 0.75
+				speed = maxf(speed, BASE_MAX_SPEED + 10.0)
+				AudioEngine.play_3d("nitro_hiss", global_position, get_parent(), -3.0, 1.22, 60.0)
+				break
+
+	# Ramp launch check (3D surface-aware!)
 	if grounded and speed > 16.0:
 		for rz in track.ramp_zones:
-			if global_position.distance_to(rz["pos"]) < rz["radius"]:
-				vertical_vel = rz["boost_y"]
+			if global_position.distance_to(rz["pos"]) < float(rz["radius"]):
+				vertical_vel = float(rz["boost_y"])
 				grounded = false
 				break
 
-	# Vertical physics & Big Air Stunt tracking
+	# Vertical physics, 3D hill following, crest hops & Big Air Stunt tracking
 	if not grounded:
 		air_timer += dt
 		vertical_vel -= GRAVITY * dt
 		global_position.y += vertical_vel * dt
-		if global_position.y <= 0.0:
-			global_position.y = 0.0
+		if global_position.y <= surface_y:
+			global_position.y = surface_y
 			vertical_vel = 0.0
 			grounded = true
 			if air_timer >= 0.72:
 				stunt_completed.emit(self, "Big Air")
 			air_timer = 0.0
 	else:
-		global_position.y = 0.0
+		# Smoothly follow 3D hills & viaducts; catch brief air if cresting a steep drop at high speed!
+		var drop := _prev_surface_y - surface_y
+		if drop > 0.38 and speed > 34.0 and dt > 0.001:
+			vertical_vel = maxf(-drop / dt * 0.35, -2.0)
+			grounded = false
+		else:
+			global_position.y = surface_y
+	_prev_surface_y = surface_y
+
+	# Pitch rig smoothly along 3D hill grade or airborne trajectory
+	if rig_root != null:
+		var target_pitch := 0.0
+		if not grounded:
+			target_pitch = clampf(vertical_vel * 0.025, -0.32, 0.32)
+		else:
+			var align_sign := 1.0 if forward.dot(Vector3(tang_now.x, 0.0, tang_now.z).normalized()) >= 0.0 else -1.0
+			target_pitch = clampf(asin(clampf(tang_now.y, -0.5, 0.5)) * align_sign, -0.28, 0.28)
+		rig_root.rotation.x = lerpf(rig_root.rotation.x, target_pitch, clampf(dt * 9.0, 0.0, 1.0))
 
 	# Soft outer canyon wall keep-in-bounds (allowing inner shortcut lane!)
-	track_sample_idx = track.get_closest_sample_index(global_position, track_sample_idx)
-	var lat_now := track.get_lateral_offset(global_position, track_sample_idx)
+	var lat_now: float = surf["lateral"]
 	var max_lat := TrackBuilder.ROAD_WIDTH * 0.85
 	if absf(lat_now) > max_lat:
 		var clamped := clampf(lat_now, -max_lat, max_lat)
-		var right := track.get_sample_right(track_sample_idx)
-		var center := track.get_sample_position(track_sample_idx)
+		var right: Vector3 = surf["right"]
+		var center: Vector3 = surf["center"]
 		global_position.x = center.x + right.x * clamped
 		global_position.z = center.z + right.z * clamped
 		speed *= 0.94
@@ -1228,10 +1285,10 @@ func _update_flying_debris(dt: float) -> void:
 
 
 func _compute_ai_controls(dt: float, track: TrackBuilder, all_karts: Array[WarKart], hazards: Array) -> Dictionary:
-	var look_idx := (track_sample_idx + 6) % TrackBuilder.SAMPLE_COUNT
+	var look_idx := (track_sample_idx + 10) % TrackBuilder.SAMPLE_COUNT
 	var target_pos := track.get_sample_position(look_idx) + track.get_sample_right(look_idx) * _ai_lane_offset
 
-	# Dodge nearby persistent hazards
+	# Dodge nearby persistent hazards & split-lane roadblocks
 	for h in hazards:
 		if is_instance_valid(h) and h.hazard_type != "smoke":
 			var h_pos: Vector3 = h.global_position
@@ -1240,6 +1297,12 @@ func _compute_ai_controls(dt: float, track: TrackBuilder, all_karts: Array[WarKa
 				var away: Vector3 = (global_position - h_pos).normalized()
 				target_pos += away * 7.5
 				break
+	for obs in track.road_obstacles:
+		var o_pos: Vector3 = obs["pos"]
+		if global_position.distance_to(o_pos) < 16.0:
+			var away_o := Vector3(global_position.x - o_pos.x, 0.0, global_position.z - o_pos.z).normalized()
+			target_pos += away_o * 8.0
+			break
 
 	var to_target := target_pos - global_position
 	to_target.y = 0.0

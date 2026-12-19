@@ -16,6 +16,7 @@ var turrets: Array[WastelandHazards.ScavengerTurret] = []
 var dust_fronts: Array[WastelandHazards.DustFrontHazard] = []
 var fragile_bridges: Array[WastelandHazards.FragileBridge] = []
 var chained_gates: Array[WastelandHazards.ChainedGate] = []
+var flame_geysers: Array[WastelandHazards.FlameGeyserHazard] = []
 
 var target_laps: int = 3
 var countdown: float = 3.2
@@ -67,9 +68,9 @@ func _exit_tree() -> void:
 
 
 func _spawn_track_hazards_and_caches() -> void:
-	# 3 Awakening Scavenger Turrets (Trailblazer hazard!)
-	for frac in [0.28, 0.58, 0.84]:
-		var idx := int(TrackBuilder.SAMPLE_COUNT * frac)
+	# 5 Awakening Scavenger Turrets distributed across the 2x circuit (Trailblazer hazard!)
+	for frac in [0.18, 0.37, 0.56, 0.75, 0.90]:
+		var idx := int(TrackBuilder.SAMPLE_COUNT * frac) % TrackBuilder.SAMPLE_COUNT
 		var side := 1.0 if int(frac * 100) % 2 == 0 else -1.0
 		var pos := track.get_sample_position(idx) + track.get_sample_right(idx) * (TrackBuilder.ROAD_WIDTH * 0.62) * side
 		var t := WastelandHazards.ScavengerTurret.new()
@@ -77,37 +78,44 @@ func _spawn_track_hazards_and_caches() -> void:
 		add_child(t)
 		turrets.append(t)
 
-	# 2 Sandstorm / Dust Fronts (Trailblazer hazard!)
-	for frac in [0.16, 0.72]:
-		var idx := int(TrackBuilder.SAMPLE_COUNT * frac)
+	# 4 Sandstorm / Dust Fronts across the extended circuit (Trailblazer hazard!)
+	for frac in [0.14, 0.43, 0.68, 0.87]:
+		var idx := int(TrackBuilder.SAMPLE_COUNT * frac) % TrackBuilder.SAMPLE_COUNT
 		var tang := track.get_sample_tangent(idx)
 		var df := WastelandHazards.DustFrontHazard.new()
 		df.setup(track.get_sample_position(idx), atan2(tang.x, tang.z))
 		add_child(df)
 		dust_fronts.append(df)
 
-	# Fragile Salt-Crust Bridge (cracks under leader or collapses under Bridge-Buster Mortar!)
-	var br_idx := int(TrackBuilder.SAMPLE_COUNT * 0.40)
-	var br_tang := track.get_sample_tangent(br_idx)
-	var bridge := WastelandHazards.FragileBridge.new()
-	bridge.setup(track.get_sample_position(br_idx), atan2(br_tang.x, br_tang.z))
-	add_child(bridge)
-	fragile_bridges.append(bridge)
+	# 2 Fragile Salt-Crust Bridges (crack under leader or collapse under Bridge-Buster Mortar!)
+	for br_idx in track.bridge_sample_indices:
+		var br_tang := track.get_sample_tangent(br_idx)
+		var bridge := WastelandHazards.FragileBridge.new()
+		bridge.setup(track.get_sample_position(br_idx), atan2(br_tang.x, br_tang.z))
+		add_child(bridge)
+		fragile_bridges.append(bridge)
 
-	# Chained Shortcut Gate (permanently breached by Shortcut Breacher or Mortar!)
-	var gate_idx := int(TrackBuilder.SAMPLE_COUNT * 0.54)
-	var gate_tang := track.get_sample_tangent(gate_idx)
-	var gate_pos := track.get_sample_position(gate_idx) - track.get_sample_right(gate_idx) * 10.0
-	var gate := WastelandHazards.ChainedGate.new()
-	gate.setup(gate_pos, atan2(gate_tang.x, gate_tang.z))
-	add_child(gate)
-	chained_gates.append(gate)
+	# 2 Chained Shortcut Gates (permanently breached by Shortcut Breacher or Mortar!)
+	for gate_idx in track.gate_sample_indices:
+		var gate_tang := track.get_sample_tangent(gate_idx)
+		var gate_pos := track.get_sample_position(gate_idx) - track.get_sample_right(gate_idx) * 10.0
+		var gate := WastelandHazards.ChainedGate.new()
+		gate.setup(gate_pos, atan2(gate_tang.x, gate_tang.z))
+		add_child(gate)
+		chained_gates.append(gate)
 
-	# Untouched Scrap Caches on risky Trailblazer edges
+	# 4 Roadside Refinery Flame Geysers (rhythmic erupting exhaust jets!)
+	for gd in track.geyser_spawn_data:
+		var fg := WastelandHazards.FlameGeyserHazard.new()
+		fg.setup(gd["pos"], float(gd["yaw"]), gd["right"], float(gd["side"]), float(gd["phase"]))
+		add_child(fg)
+		flame_geysers.append(fg)
+
+	# Untouched Scrap Caches on risky Trailblazer edges + aerial jump-apex cache
 	for cpos in track.trailblazer_caches_positions:
 		_spawn_scrap_pickup(cpos, 45, true)
 
-	# Shortcut Scrap Caches behind the Chained Gate
+	# Shortcut Scrap Caches behind the Chained Gates
 	for spos in track.shortcut_caches_positions:
 		_spawn_scrap_pickup(spos, 50, true)
 
@@ -136,10 +144,10 @@ func _spawn_karts() -> void:
 func _setup_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 72.0
-	camera.far = 650.0
+	camera.far = 1200.0
 	add_child(camera)
 	if local_kart != null:
-		camera.global_position = local_kart.global_position + local_kart.global_transform.basis.z * 10.5 + Vector3(0, 4.8, 0)
+		camera.global_position = local_kart.global_position + local_kart.global_transform.basis.z * 10.5 + Vector3(0, 5.0, 0)
 		camera.look_at(local_kart.global_position + Vector3(0, 1.5, 0), Vector3.UP)
 
 
@@ -502,8 +510,9 @@ func _step_mortars(dt: float) -> void:
 		if not is_instance_valid(m):
 			mortars.remove_at(i)
 			continue
-		if not m.step(dt):
-			var impact := Vector3(m.global_position.x, 0.0, m.global_position.z)
+		var surf_y: float = track.get_road_surface(m.global_position)["height"]
+		if not m.step(dt, surf_y):
+			var impact := Vector3(m.global_position.x, surf_y, m.global_position.z)
 			WastelandVFX.spawn_explosion(self, impact + Vector3(0, 0.4, 0), 1.75, true)
 			AudioEngine.play_3d("explosion", impact, self, 1.0, 0.78, 120.0)
 
@@ -644,6 +653,19 @@ func _step_trailblazer_world(dt: float) -> void:
 					br.crack()
 				if br.collapsed and k.grounded:
 					k.slow_timer = maxf(k.slow_timer, 1.4)
+
+	# Roadside Flame Geysers: rhythmic refinery exhaust jets across half the road
+	for fg in flame_geysers:
+		if not is_instance_valid(fg):
+			continue
+		fg.step(dt)
+		if fg.erupting:
+			for k in karts:
+				if k.invuln_timer <= 0.0 and fg.is_hitting_point(k.global_position + Vector3(0, 0.8, 0)):
+					k.take_hit(false)
+					WastelandVFX.spawn_explosion(self, k.global_position + Vector3(0, 1.0, 0), 0.8, true)
+					if k.is_local_player:
+						_show_alert("REFINERY FLAME GEYSER HIT!")
 
 
 func _apply_combat_hit(attacker: WarKart, victim: WarKart, _weapon_id: String, knock_spin: bool) -> void:
@@ -811,11 +833,17 @@ func _update_camera(dt: float) -> void:
 	if camera == null or local_kart == null:
 		return
 	var back := local_kart.global_transform.basis.z
-	var desired_pos := local_kart.global_position + back * 10.2 + Vector3(0, 4.6, 0)
+	back.y = 0.0
+	if back.length_squared() > 0.001:
+		back = back.normalized()
+	else:
+		back = Vector3.BACK
+	var desired_pos := local_kart.global_position + back * 10.6 + Vector3(0, 5.0, 0)
 	camera.global_position = camera.global_position.lerp(desired_pos, clampf(dt * 8.5, 0.0, 1.0))
-	var look_pt := local_kart.global_position - back * 4.5 + Vector3(0, 1.35, 0)
+	var look_pt := local_kart.global_position - back * 5.2 + Vector3(0, 1.45, 0)
 	camera.look_at(look_pt, Vector3.UP)
-	var target_fov := 82.0 if (local_kart.nitro_active_timer > 0.0 or local_kart.harpoon_boost_timer > 0.0) else 72.0
+	var is_boosting := local_kart.nitro_active_timer > 0.0 or local_kart.harpoon_boost_timer > 0.0 or local_kart.boost_pad_timer > 0.0
+	var target_fov := 83.0 if is_boosting else 72.0
 	camera.fov = lerpf(camera.fov, target_fov, clampf(dt * 6.0, 0.0, 1.0))
 
 

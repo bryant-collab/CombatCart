@@ -68,12 +68,29 @@ func _ready() -> void:
 	podium.queue_free()
 	print("[PASS] Cup Podium screen instantiated")
 
-	# 7. Verify all non-GLB tracks, weapon assemblies, hazards, projectiles & VFX
+	# 7. Verify all non-GLB tracks (2x length, 3D elevation, banking, boost pads, ramps, obstacles, geysers)
 	for td in ItemCatalog.tracks:
 		var tb := TrackBuilder.new()
 		add_child(tb)
 		tb.build_track(td)
 		assert(tb.sample_points.size() == TrackBuilder.SAMPLE_COUNT, "Track build failed: " + td["id"])
+		assert(tb.total_length >= 1600.0, "Expected 2x extended track length (>=1600m) for " + td["id"])
+		var max_y := 0.0
+		var max_bank := 0.0
+		for i in range(tb.sample_points.size()):
+			max_y = maxf(max_y, tb.sample_points[i].y)
+			max_bank = maxf(max_bank, absf(tb.sample_banks[i]))
+		assert(max_y >= 9.0, "Expected 3D elevation (>=9m) for " + td["id"])
+		assert(max_bank >= 0.08, "Expected banked turns for " + td["id"])
+		assert(tb.boost_pads.size() >= 5, "Expected Wasteland Nitro Grate boost pads for " + td["id"])
+		assert(tb.ramp_zones.size() >= 5, "Expected stunt ramps for " + td["id"])
+		assert(tb.road_obstacles.size() >= 4, "Expected split-lane road obstacles for " + td["id"])
+		assert(tb.geyser_spawn_data.size() >= 4, "Expected flame geysers for " + td["id"])
+		var surf := tb.get_road_surface(tb.sample_points[45], 45)
+		assert(absf(float(surf["height"]) - tb.sample_points[45].y) < 0.25, "get_road_surface height mismatch")
+		print("[TRACK] %s: length=%.1fm, max_elev=%.1fm, max_bank=%.1f deg, pads=%d, ramps=%d" % [
+			td["id"], tb.total_length, max_y, rad_to_deg(max_bank), tb.boost_pads.size(), tb.ramp_zones.size()
+		])
 		tb.queue_free()
 
 	var weapon_combos := [
@@ -131,6 +148,13 @@ func _ready() -> void:
 	gt.setup(Vector3.ZERO, 0.0)
 	gt.breach()
 	gt.queue_free()
+
+	var fg := WastelandHazards.FlameGeyserHazard.new()
+	add_child(fg)
+	fg.setup(Vector3.ZERO, 0.0, Vector3.RIGHT, 1.0, 3.2)
+	fg.step(0.1)
+	assert(fg.erupting, "Expected FlameGeyserHazard to erupt during eruption phase")
+	fg.queue_free()
 	print("[PASS] All non-GLB tracks, weapon rigs, hazards, projectiles & VFX verified")
 
 	print("=== ALL SMOKE TESTS PASSED ===")

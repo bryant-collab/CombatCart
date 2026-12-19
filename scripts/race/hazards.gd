@@ -296,12 +296,12 @@ class MortarShell extends Node3D:
 		trail.emitting = true
 		add_child(trail)
 
-	func step(dt: float) -> bool:
+	func step(dt: float, ground_y: float = 0.0) -> bool:
 		velocity.y -= gravity * dt
 		global_position += velocity * dt
 		if velocity.length_squared() > 0.2:
 			look_at(global_position + velocity, Vector3.UP)
-		return global_position.y > 0.25
+		return global_position.y > ground_y + 0.25
 
 
 class PersistentHazard extends Node3D:
@@ -319,7 +319,7 @@ class PersistentHazard extends Node3D:
 	func setup(p_owner: int, p_type: String, p_pos: Vector3, p_yaw: float = 0.0) -> void:
 		owner_id = p_owner
 		hazard_type = p_type
-		position = Vector3(p_pos.x, 0.06, p_pos.z)
+		position = Vector3(p_pos.x, p_pos.y + 0.06, p_pos.z)
 		rotation.y = p_yaw
 
 		match p_type:
@@ -586,9 +586,11 @@ class ScrapPickup extends Node3D:
 	var collected: bool = false
 	var vacuum_target: Node3D = null
 	var _t: float = 0.0
+	var _base_y: float = 0.75
 
 	func setup(p_pos: Vector3, p_value: int, p_is_cache: bool = false) -> void:
 		position = p_pos
+		_base_y = p_pos.y
 		value = p_value
 		is_cache = p_is_cache
 
@@ -639,7 +641,7 @@ class ScrapPickup extends Node3D:
 			if global_position.distance_to(target_pos) < 1.2:
 				return false
 			return true
-		position.y = 0.75 + sin(_t * 4.0) * 0.18
+		position.y = _base_y + sin(_t * 4.0) * 0.18
 		return not collected
 
 
@@ -1012,3 +1014,132 @@ class ChainedGate extends Node3D:
 		_door_left.rotation_degrees.y = -88.0
 		_door_right.rotation_degrees.y = 88.0
 		WastelandVFX.spawn_explosion(get_parent(), global_position + Vector3(0, 2.1, 0), 1.35, true)
+
+
+class FlameGeyserHazard extends Node3D:
+	# Roadside refinery / pressurized gas-line vent that telegraphs then blasts flame across half the road
+	const CYCLE_LEN := 4.6
+	const TELEGRAPH_START := 2.35
+	const ERUPT_START := 3.15
+
+	var erupting: bool = false
+	var telegraphing: bool = false
+	var jet_dir: Vector3 = Vector3.LEFT
+	var jet_length: float = 9.5
+	var _t: float = 0.0
+	var _flame_group: Node3D = null
+	var _warn_lamp: MeshInstance3D = null
+	var _warn_mat: StandardMaterial3D = null
+	var _flame_light: OmniLight3D = null
+
+	func setup(p_pos: Vector3, p_yaw: float, p_right: Vector3, p_side: float, p_phase: float = 0.0) -> void:
+		position = p_pos
+		rotation.y = p_yaw
+		# Jet shoots inward from the roadside shoulder across the near half of the road
+		jet_dir = (-p_right * p_side).normalized()
+		_t = p_phase
+
+		var gun_mat := WastelandMaterials.get_gunmetal_material()
+		var rust_mat := WastelandMaterials.get_rusted_steel_material(Color(0.50, 0.24, 0.12), false)
+		var haz_mat := WastelandMaterials.get_hazard_stripe_material()
+
+		# Heavy roadside exhaust manifold housing
+		var base := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.8, 2.1, 2.2)
+		base.mesh = bm
+		base.material_override = rust_mat
+		base.position.y = 1.05
+		add_child(base)
+
+		var stripe := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(1.9, 0.35, 2.3)
+		stripe.mesh = sm
+		stripe.material_override = haz_mat
+		stripe.position.y = 1.95
+		add_child(stripe)
+
+		# Directional nozzle pointing inward across the road (-p_side along local X)
+		var inward_x := -p_side
+		var nozzle := MeshInstance3D.new()
+		var nm := CylinderMesh.new()
+		nm.top_radius = 0.42
+		nm.bottom_radius = 0.56
+		nm.height = 1.4
+		nozzle.mesh = nm
+		nozzle.material_override = gun_mat
+		nozzle.rotation_degrees.z = 90.0 * inward_x
+		nozzle.position = Vector3(inward_x * 1.1, 1.15, 0.0)
+		add_child(nozzle)
+
+		# Telegraph warning beacon on top of manifold
+		_warn_lamp = MeshInstance3D.new()
+		var wm := SphereMesh.new()
+		wm.radius = 0.34
+		wm.height = 0.68
+		_warn_lamp.mesh = wm
+		_warn_mat = StandardMaterial3D.new()
+		_warn_mat.albedo_color = Color(0.55, 0.25, 0.08)
+		_warn_mat.emission_enabled = true
+		_warn_mat.emission = Color(1.0, 0.48, 0.08)
+		_warn_mat.emission_energy_multiplier = 0.5
+		_warn_lamp.material_override = _warn_mat
+		_warn_lamp.position = Vector3(0.0, 2.48, 0.0)
+		add_child(_warn_lamp)
+
+		# Erupting horizontal flame jet assembly
+		_flame_group = Node3D.new()
+		_flame_group.position = Vector3(inward_x * 1.5, 1.15, 0.0)
+		_flame_group.visible = false
+		add_child(_flame_group)
+
+		var fire_mat := WastelandMaterials.get_napalm_fire_material()
+		for layer in range(2):
+			var sheet := MeshInstance3D.new()
+			var qm := QuadMesh.new()
+			qm.size = Vector2(jet_length, 2.3)
+			qm.subdivide_width = 6
+			qm.subdivide_depth = 3
+			sheet.mesh = qm
+			sheet.material_override = fire_mat
+			sheet.position = Vector3(inward_x * (jet_length * 0.5), 0.1, (layer - 0.5) * 0.65)
+			sheet.rotation_degrees.x = 18.0 if layer == 0 else -18.0
+			_flame_group.add_child(sheet)
+
+		_flame_light = OmniLight3D.new()
+		_flame_light.light_color = Color(1.0, 0.45, 0.08)
+		_flame_light.light_energy = 4.2
+		_flame_light.omni_range = 13.0
+		_flame_light.position = Vector3(inward_x * (jet_length * 0.45), 0.4, 0.0)
+		_flame_group.add_child(_flame_light)
+
+	func step(dt: float) -> void:
+		_t = fmod(_t + dt, CYCLE_LEN)
+		telegraphing = (_t >= TELEGRAPH_START and _t < ERUPT_START)
+		erupting = (_t >= ERUPT_START)
+		if _flame_group != null:
+			_flame_group.visible = erupting
+			if erupting:
+				_flame_group.scale.y = randf_range(0.88, 1.18)
+		if _flame_light != null and erupting:
+			_flame_light.light_energy = randf_range(3.2, 5.2)
+		if _warn_mat != null:
+			if erupting:
+				_warn_mat.emission_energy_multiplier = 4.0
+			elif telegraphing:
+				_warn_mat.emission_energy_multiplier = 3.5 if fmod(_t, 0.22) < 0.12 else 0.4
+			else:
+				_warn_mat.emission_energy_multiplier = 0.35
+
+	func is_hitting_point(world_pos: Vector3) -> bool:
+		if not erupting:
+			return false
+		var rel := world_pos - global_position
+		if absf(rel.y) > 2.6:
+			return false
+		var along := rel.dot(jet_dir)
+		if along < 0.5 or along > jet_length + 0.8:
+			return false
+		var perp := (rel - jet_dir * along).length()
+		return perp < 2.25

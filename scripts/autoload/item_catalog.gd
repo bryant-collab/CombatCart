@@ -221,7 +221,7 @@ var tracks: Array[Dictionary] = [
 	{
 		"id": "rust_canyon",
 		"name": "Rust Canyon",
-		"subtitle": "Tight desert switchbacks, rusted girder arches, and a chained canyon shortcut.",
+		"subtitle": "Extended canyon rollercoaster with mesa climbs, banked switchbacks, nitro grates & refinery tunnel.",
 		"laps": 3,
 		"sky_top": Color(0.58, 0.34, 0.18),
 		"sky_horizon": Color(0.92, 0.62, 0.34),
@@ -233,7 +233,7 @@ var tracks: Array[Dictionary] = [
 	{
 		"id": "salt_viaduct",
 		"name": "Salt Flat Viaduct",
-		"subtitle": "Blistering high-speed flats, fragile salt-crust bridges, and Scavenger Turrets.",
+		"subtitle": "Soaring elevated highway viaducts, desert dune rollers, split stunt ramps & Scavenger Turrets.",
 		"laps": 3,
 		"sky_top": Color(0.45, 0.52, 0.62),
 		"sky_horizon": Color(0.95, 0.85, 0.68),
@@ -245,7 +245,7 @@ var tracks: Array[Dictionary] = [
 	{
 		"id": "smelter_foundry",
 		"name": "Smelter Foundry",
-		"subtitle": "Ash-choked industrial loop with twin dust fronts, ramps, and heavy choke points.",
+		"subtitle": "Slag ramparts, covered smelter sheds, erupting gas-line flame geysers & heavy chicanes.",
 		"laps": 3,
 		"sky_top": Color(0.24, 0.15, 0.14),
 		"sky_horizon": Color(0.75, 0.32, 0.14),
