@@ -1,9 +1,9 @@
 class_name TrackBuilder
 extends Node3D
 
-# Builds a full 3D wasteland racing circuit with road mesh, desert mesas,
-# rusted arches, ramps, fragile bridge, chained shortcut gate, scavenger turrets,
-# dust fronts, and untouched scrap caches.
+# Builds a full 3D wasteland racing circuit with PBR road & embankment mesh,
+# sculpted stratified desert mesas, industrial truss gantry & arches, wedge stunt
+# ramps, corrugated guardrails, and biome-specific wasteland props.
 
 const ROAD_WIDTH := 18.0
 const SAMPLE_COUNT := 180
@@ -19,7 +19,7 @@ var turrets: Array[Node3D] = []
 var dust_fronts: Array[Node3D] = []
 var fragile_bridges: Array[Node3D] = []
 var chained_gates: Array[Node3D] = []
-var ramp_zones: Array[Dictionary] = [] # {pos, dir, length, width, boost_y}
+var ramp_zones: Array[Dictionary] = [] # {pos, dir, radius, boost_y}
 var shortcut_caches_positions: Array[Vector3] = []
 var trailblazer_caches_positions: Array[Vector3] = []
 
@@ -40,6 +40,7 @@ func build_track(p_track_data: Dictionary) -> void:
 
 
 func _setup_environment() -> void:
+	var track_id: String = track_data.get("id", "rust_canyon")
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
@@ -47,27 +48,57 @@ func _setup_environment() -> void:
 	sky_mat.sky_horizon_color = track_data.get("sky_horizon", Color(0.92, 0.62, 0.34))
 	sky_mat.ground_horizon_color = track_data.get("sky_horizon", Color(0.92, 0.62, 0.34))
 	sky_mat.ground_bottom_color = track_data.get("ground_color", Color(0.6, 0.38, 0.2))
-	sky_mat.sun_angle_max = 22.0
+	sky_mat.sky_curve = 0.22
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.14
 	sky.sky_material = sky_mat
+
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.72
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+
+	# Atmospheric desert haze
 	env.fog_enabled = true
 	env.fog_light_color = track_data.get("fog_color", Color(0.84, 0.56, 0.32))
-	env.fog_density = 0.0022
+	env.fog_sun_scatter = 0.45
+	env.fog_density = 0.0024 if track_id != "smelter_foundry" else 0.0032
+	env.fog_aerial_perspective = 0.55
+
+	# Production post-processing: ACES tonemapping, subtle bloom for flames/beacons, SSAO
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.05
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 0.85
+	env.glow_bloom = 0.12
+	env.glow_hdr_threshold = 1.15
+	env.ssao_enabled = true
+	env.ssao_radius = 1.8
+	env.ssao_intensity = 1.35
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.88, 0.72)
-	sun.light_energy = 1.45
+	sun.light_color = Color(1.0, 0.88, 0.72) if track_id != "smelter_foundry" else Color(1.0, 0.72, 0.48)
+	sun.light_energy = 1.65 if track_id != "smelter_foundry" else 1.45
 	sun.shadow_enabled = true
-	sun.rotation_degrees = Vector3(-38.0, 32.0, 0.0)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 220.0
+	sun.shadow_bias = 0.04
+	sun.rotation_degrees = Vector3(-36.0, 32.0, 0.0)
 	add_child(sun)
+
+	# Warm desert bounce fill light from opposite azimuth (no shadows)
+	var fill := DirectionalLight3D.new()
+	fill.light_color = track_data.get("fog_color", Color(0.84, 0.56, 0.32)).lightened(0.15)
+	fill.light_energy = 0.32
+	fill.shadow_enabled = false
+	fill.rotation_degrees = Vector3(-18.0, -142.0, 0.0)
+	add_child(fill)
 
 
 func _get_control_points(track_id: String) -> PackedVector3Array:
@@ -155,26 +186,35 @@ func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) 
 
 
 func _build_ground_and_road() -> void:
-	# Vast wasteland desert floor
+	var track_id: String = track_data.get("id", "rust_canyon")
+	var ground_col: Color = track_data.get("ground_color", Color(0.66, 0.41, 0.22))
+	var road_col: Color = track_data.get("road_color", Color(0.26, 0.22, 0.20))
+
+	# Textured PBR wasteland desert/salt/ash floor
 	var ground_mesh := PlaneMesh.new()
-	ground_mesh.size = Vector2(900.0, 900.0)
-	var ground_mat := StandardMaterial3D.new()
-	ground_mat.albedo_color = track_data.get("ground_color", Color(0.66, 0.41, 0.22))
-	ground_mat.roughness = 0.96
+	ground_mesh.size = Vector2(960.0, 960.0)
+	ground_mesh.subdivide_width = 16
+	ground_mesh.subdivide_depth = 16
 	var ground := MeshInstance3D.new()
 	ground.mesh = ground_mesh
-	ground.material_override = ground_mat
+	ground.material_override = WastelandMaterials.get_terrain_material(ground_col, track_id)
 	ground.position = Vector3(80.0, -0.08, 0.0)
 	add_child(ground)
 
-	# Road ribbon mesh with gravel shoulders
+	# Road ribbon mesh with PBR weathered asphalt, painted lane dashes & tire ruts
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var half_w := ROAD_WIDTH * 0.5
+	var v_accum := 0.0
 	for i in range(SAMPLE_COUNT):
 		var j := (i + 1) % SAMPLE_COUNT
-		var p_a := sample_points[i] + Vector3(0, 0.02, 0)
-		var p_b := sample_points[j] + Vector3(0, 0.02, 0)
+		var p_a := sample_points[i] + Vector3(0, 0.03, 0)
+		var p_b := sample_points[j] + Vector3(0, 0.03, 0)
+		var seg_len := p_a.distance_to(p_b)
+		var v0_uv := v_accum / 12.0
+		var v1_uv := (v_accum + seg_len) / 12.0
+		v_accum += seg_len
+
 		var r_a := sample_rights[i] * half_w
 		var r_b := sample_rights[j] * half_w
 
@@ -184,70 +224,150 @@ func _build_ground_and_road() -> void:
 		var v3 := p_b - r_b
 
 		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(0, float(i) * 0.2))
+		st.set_uv(Vector2(0.0, v0_uv))
 		st.add_vertex(v0)
-		st.set_uv(Vector2(1, float(i) * 0.2))
+		st.set_uv(Vector2(1.0, v0_uv))
 		st.add_vertex(v1)
-		st.set_uv(Vector2(1, float(i + 1) * 0.2))
+		st.set_uv(Vector2(1.0, v1_uv))
 		st.add_vertex(v2)
 
-		st.set_uv(Vector2(0, float(i) * 0.2))
+		st.set_uv(Vector2(0.0, v0_uv))
 		st.add_vertex(v0)
-		st.set_uv(Vector2(1, float(i + 1) * 0.2))
+		st.set_uv(Vector2(1.0, v1_uv))
 		st.add_vertex(v2)
-		st.set_uv(Vector2(0, float(i + 1) * 0.2))
+		st.set_uv(Vector2(0.0, v1_uv))
 		st.add_vertex(v3)
 
-	var road_mesh := st.commit()
-	var road_mat := StandardMaterial3D.new()
-	road_mat.albedo_color = track_data.get("road_color", Color(0.26, 0.22, 0.20))
-	road_mat.roughness = 0.92
+	st.generate_tangents()
 	var road_inst := MeshInstance3D.new()
-	road_inst.mesh = road_mesh
-	road_inst.material_override = road_mat
+	road_inst.mesh = st.commit()
+	road_inst.material_override = WastelandMaterials.get_road_material(road_col)
 	add_child(road_inst)
 
-	# Rusty scrap-metal edge curb strips + center dashed lines
-	var curb_mat := StandardMaterial3D.new()
-	curb_mat.albedo_color = Color(0.72, 0.34, 0.12)
-	curb_mat.roughness = 0.85
-	var dash_mat := StandardMaterial3D.new()
-	dash_mat.albedo_color = Color(0.86, 0.72, 0.35)
-	dash_mat.roughness = 0.9
+	# Sloped gravel/berm embankment shoulders blending road cleanly into desert floor
+	var sh_st := SurfaceTool.new()
+	sh_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var outer_w := half_w + 3.2
+	for side: float in [-1.0, 1.0]:
+		for i in range(SAMPLE_COUNT):
+			var j := (i + 1) % SAMPLE_COUNT
+			var p_a := sample_points[i]
+			var p_b := sample_points[j]
+			var r_a := sample_rights[i] * side
+			var r_b := sample_rights[j] * side
 
-	for i in range(0, SAMPLE_COUNT, 3):
+			var in_a := p_a + r_a * (half_w - 0.15) + Vector3(0, 0.025, 0)
+			var out_a := p_a + r_a * outer_w + Vector3(0, -0.09, 0)
+			var in_b := p_b + r_b * (half_w - 0.15) + Vector3(0, 0.025, 0)
+			var out_b := p_b + r_b * outer_w + Vector3(0, -0.09, 0)
+			var nrm := (Vector3.UP + r_a * 0.12).normalized()
+
+			sh_st.set_normal(nrm)
+			if side > 0.0:
+				sh_st.set_uv(Vector2(0, float(i) * 0.25))
+				sh_st.add_vertex(in_a)
+				sh_st.set_uv(Vector2(1, float(i) * 0.25))
+				sh_st.add_vertex(out_a)
+				sh_st.set_uv(Vector2(1, float(i + 1) * 0.25))
+				sh_st.add_vertex(out_b)
+
+				sh_st.set_uv(Vector2(0, float(i) * 0.25))
+				sh_st.add_vertex(in_a)
+				sh_st.set_uv(Vector2(1, float(i + 1) * 0.25))
+				sh_st.add_vertex(out_b)
+				sh_st.set_uv(Vector2(0, float(i + 1) * 0.25))
+				sh_st.add_vertex(in_b)
+			else:
+				sh_st.set_uv(Vector2(0, float(i) * 0.25))
+				sh_st.add_vertex(out_a)
+				sh_st.set_uv(Vector2(1, float(i) * 0.25))
+				sh_st.add_vertex(in_a)
+				sh_st.set_uv(Vector2(1, float(i + 1) * 0.25))
+				sh_st.add_vertex(in_b)
+
+				sh_st.set_uv(Vector2(0, float(i) * 0.25))
+				sh_st.add_vertex(out_a)
+				sh_st.set_uv(Vector2(1, float(i + 1) * 0.25))
+				sh_st.add_vertex(in_b)
+				sh_st.set_uv(Vector2(0, float(i + 1) * 0.25))
+				sh_st.add_vertex(out_b)
+
+	var shoulder_inst := MeshInstance3D.new()
+	shoulder_inst.mesh = sh_st.commit()
+	shoulder_inst.material_override = WastelandMaterials.get_concrete_material(ground_col.lerp(road_col, 0.45))
+	add_child(shoulder_inst)
+
+	# Roadside rusted scrap-steel guardrail posts + corrugated rail segments + hazard caps
+	var rust_mat := WastelandMaterials.get_rusted_steel_material(Color(0.46, 0.24, 0.13), false)
+	var corr_mat := WastelandMaterials.get_rusted_steel_material(Color(0.56, 0.30, 0.15), true)
+	var haz_mat := WastelandMaterials.get_hazard_stripe_material()
+	var conc_mat := WastelandMaterials.get_concrete_material()
+
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.28, 1.35, 0.28)
+	var foot_mesh := BoxMesh.new()
+	foot_mesh.size = Vector3(0.58, 0.28, 0.58)
+	var cap_mesh := BoxMesh.new()
+	cap_mesh.size = Vector3(0.36, 0.26, 0.36)
+
+	var gate_idx := int(SAMPLE_COUNT * 0.54)
+	for i in range(0, SAMPLE_COUNT, 6):
+		# Leave opening on left side near chained shortcut gate
 		var p := sample_points[i]
 		var tang := sample_tangents[i]
 		var right := sample_rights[i]
 		var yaw := atan2(tang.x, tang.z)
+		var next_i := (i + 6) % SAMPLE_COUNT
+		var p_next := sample_points[next_i]
+		var r_next := sample_rights[next_i]
 
-		# Center dash
-		var dash := MeshInstance3D.new()
-		var dm := BoxMesh.new()
-		dm.size = Vector3(0.45, 0.04, 2.2)
-		dash.mesh = dm
-		dash.material_override = dash_mat
-		dash.position = p + Vector3(0, 0.04, 0)
-		dash.rotation.y = yaw
-		add_child(dash)
+		for side: float in [-1.0, 1.0]:
+			if side < 0.0 and abs(i - gate_idx) <= 8:
+				continue
+			var pos_a := p + right * (half_w + 1.55) * side
+			var pos_b := p_next + r_next * (half_w + 1.55) * side
 
-		# Outer scrap posts every 6th sample
-		if i % 6 == 0:
-			for side in [-1.0, 1.0]:
-				var post := MeshInstance3D.new()
-				var pm := BoxMesh.new()
-				pm.size = Vector3(0.45, 1.35, 0.45)
-				post.mesh = pm
-				post.material_override = curb_mat
-				post.position = p + right * (half_w + 1.2) * side + Vector3(0, 0.65, 0)
-				post.rotation.y = yaw
-				add_child(post)
+			# Steel I-post + concrete footing + hazard reflector cap
+			var post_node := Node3D.new()
+			post_node.position = pos_a
+			post_node.rotation.y = yaw
+			add_child(post_node)
+
+			var foot := MeshInstance3D.new()
+			foot.mesh = foot_mesh
+			foot.material_override = conc_mat
+			foot.position.y = 0.10
+			post_node.add_child(foot)
+
+			var post := MeshInstance3D.new()
+			post.mesh = post_mesh
+			post.material_override = rust_mat
+			post.position.y = 0.72
+			post_node.add_child(post)
+
+			var cap := MeshInstance3D.new()
+			cap.mesh = cap_mesh
+			cap.material_override = haz_mat
+			cap.position.y = 1.38
+			post_node.add_child(cap)
+
+			# Corrugated steel guardrail beam connecting every other span
+			if (i / 6) % 2 == 0 and not (side < 0.0 and abs(next_i - gate_idx) <= 8):
+				var mid := (pos_a + pos_b) * 0.5
+				var span_len := pos_a.distance_to(pos_b)
+				if span_len > 1.0 and span_len < 30.0:
+					var rail := MeshInstance3D.new()
+					var rm := BoxMesh.new()
+					rm.size = Vector3(0.16, 0.42, span_len)
+					rail.mesh = rm
+					rail.material_override = corr_mat
+					add_child(rail)
+					rail.look_at_from_position(mid + Vector3(0, 0.85, 0), pos_b + Vector3(0, 0.85, 0), Vector3.UP)
 
 
 func _build_start_gantry() -> void:
 	var p := sample_points[0]
 	var tang := sample_tangents[0]
-	var right := sample_rights[0]
 	var yaw := atan2(tang.x, tang.z)
 
 	var gantry := Node3D.new()
@@ -255,75 +375,143 @@ func _build_start_gantry() -> void:
 	gantry.rotation.y = yaw
 	add_child(gantry)
 
-	var rust_mat := StandardMaterial3D.new()
-	rust_mat.albedo_color = Color(0.42, 0.22, 0.14)
-	rust_mat.metallic = 0.55
-	rust_mat.roughness = 0.7
+	var rust_mat := WastelandMaterials.get_rusted_steel_material(Color(0.42, 0.22, 0.13), false)
+	var corr_mat := WastelandMaterials.get_rusted_steel_material(Color(0.50, 0.27, 0.15), true)
+	var gun_mat := WastelandMaterials.get_gunmetal_material()
+	var conc_mat := WastelandMaterials.get_concrete_material()
+	var haz_mat := WastelandMaterials.get_hazard_stripe_material()
 
 	var banner_mat := StandardMaterial3D.new()
-	banner_mat.albedo_color = Color(0.92, 0.56, 0.12)
+	banner_mat.albedo_color = Color(0.95, 0.52, 0.10)
 	banner_mat.emission_enabled = true
-	banner_mat.emission = Color(0.85, 0.38, 0.08)
-	banner_mat.emission_energy_multiplier = 0.6
+	banner_mat.emission = Color(0.95, 0.42, 0.06)
+	banner_mat.emission_energy_multiplier = 1.65
 
-	for side in [-1.0, 1.0]:
-		var pillar := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(1.2, 8.5, 1.2)
-		pillar.mesh = pm
-		pillar.material_override = rust_mat
-		pillar.position = Vector3(side * (ROAD_WIDTH * 0.5 + 1.4), 4.25, 0)
-		gantry.add_child(pillar)
+	var half_span := ROAD_WIDTH * 0.5 + 1.8
 
-	var beam := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(ROAD_WIDTH + 4.5, 1.4, 1.5)
-	beam.mesh = bm
-	beam.material_override = rust_mat
-	beam.position = Vector3(0, 8.2, 0)
-	gantry.add_child(beam)
+	# Twin industrial steel lattice towers with concrete footings & cross-braces
+	for side: float in [-1.0, 1.0]:
+		var x_base := side * half_span
+		var footing := _add_box(gantry, Vector3(2.4, 0.9, 2.4), Vector3(x_base, 0.45, 0.0), conc_mat)
+		footing.rotation.y = 0.0
 
-	var sign_mesh := MeshInstance3D.new()
-	var sm := BoxMesh.new()
-	sm.size = Vector3(ROAD_WIDTH * 0.72, 1.0, 0.35)
-	sign_mesh.mesh = sm
-	sign_mesh.material_override = banner_mat
-	sign_mesh.position = Vector3(0, 8.2, 0.85)
-	gantry.add_child(sign_mesh)
+		# 4 corner steel columns per tower
+		for dx in [-0.55, 0.55]:
+			for dz in [-0.55, 0.55]:
+				_add_box(gantry, Vector3(0.24, 9.2, 0.24), Vector3(x_base + dx, 4.9, dz), rust_mat)
 
-	# Start/Finish stripe on ground
+		# Horizontal tie bars & diagonal X-bracing
+		for h_idx in range(4):
+			var y_lvl := 1.8 + h_idx * 2.1
+			_add_box(gantry, Vector3(1.35, 0.18, 1.35), Vector3(x_base, y_lvl, 0.0), gun_mat)
+			var brace := _add_box(gantry, Vector3(0.14, 2.25, 0.14), Vector3(x_base, y_lvl + 1.0, 0.55), rust_mat)
+			brace.rotation_degrees.z = 28.0 if (h_idx % 2 == 0) else -28.0
+
+		# Hazard stripe collar near tower base
+		_add_box(gantry, Vector3(1.55, 0.85, 1.55), Vector3(x_base, 1.35, 0.0), haz_mat)
+
+	# Overhead box-truss bridge span
+	var total_w := half_span * 2.0 + 1.8
+	_add_box(gantry, Vector3(total_w, 0.35, 1.85), Vector3(0, 7.6, 0), gun_mat)
+	_add_box(gantry, Vector3(total_w, 0.35, 1.85), Vector3(0, 9.3, 0), gun_mat)
+	_add_box(gantry, Vector3(total_w - 1.2, 1.35, 1.45), Vector3(0, 8.45, 0), corr_mat)
+
+	# Diagonal truss ribs on front & back of bridge
+	for k in range(-5, 6):
+		var bx := float(k) * 1.9
+		var rib := _add_box(gantry, Vector3(0.16, 1.85, 0.16), Vector3(bx, 8.45, 0.85), rust_mat)
+		rib.rotation_degrees.z = 32.0 if (k % 2 == 0) else -32.0
+
+	# Glowing wasteland start/finish fascia sign & hazard borders
+	_add_box(gantry, Vector3(ROAD_WIDTH * 0.72, 0.88, 0.24), Vector3(0, 8.45, 0.96), banner_mat)
+	_add_box(gantry, Vector3(ROAD_WIDTH * 0.72, 0.88, 0.24), Vector3(0, 8.45, -0.96), banner_mat)
+	_add_box(gantry, Vector3(ROAD_WIDTH * 0.76, 0.24, 0.32), Vector3(0, 9.02, 0.96), haz_mat)
+	_add_box(gantry, Vector3(ROAD_WIDTH * 0.76, 0.24, 0.32), Vector3(0, 7.88, 0.96), haz_mat)
+
+	# 3 Hanging race starting-light pods with glowing amber/red lenses
+	var lens_colors := [Color(1.0, 0.22, 0.08), Color(1.0, 0.58, 0.08), Color(1.0, 0.82, 0.12)]
+	for i in range(3):
+		var px := (i - 1) * 3.8
+		_add_box(gantry, Vector3(0.95, 1.25, 0.65), Vector3(px, 6.85, 0.0), gun_mat)
+		var lmat := StandardMaterial3D.new()
+		lmat.albedo_color = lens_colors[i]
+		lmat.emission_enabled = true
+		lmat.emission = lens_colors[i]
+		lmat.emission_energy_multiplier = 2.8
+		var lens := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.28
+		cm.bottom_radius = 0.28
+		cm.height = 0.14
+		lens.mesh = cm
+		lens.material_override = lmat
+		lens.rotation_degrees.x = 90.0
+		lens.position = Vector3(px, 6.85, 0.34)
+		gantry.add_child(lens)
+
+	# Weathered checkered start/finish strip flush with road
 	var line := MeshInstance3D.new()
-	var lm := BoxMesh.new()
-	lm.size = Vector3(ROAD_WIDTH, 0.06, 2.2)
+	var lm := PlaneMesh.new()
+	lm.size = Vector2(ROAD_WIDTH - 0.6, 2.8)
 	line.mesh = lm
 	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = Color(0.95, 0.9, 0.8)
+	lmat.albedo_texture = WastelandMaterials.get_checkered_finish_texture(256)
+	lmat.roughness = 0.86
+	lmat.uv1_scale = Vector3(4.0, 1.0, 1.0)
 	line.material_override = lmat
-	line.position = Vector3(0, 0.05, 0)
+	line.position = Vector3(0, 0.055, 0)
 	gantry.add_child(line)
 
 
 func _build_ramps() -> void:
-	# Place 2 rusted jump ramps for "Witness Me!" air stunts
+	# Place 2 welded steel wedge jump ramps for "Witness Me!" air stunts
 	var ramp_indices := [int(SAMPLE_COUNT * 0.22), int(SAMPLE_COUNT * 0.68)]
-	var ramp_mat := StandardMaterial3D.new()
-	ramp_mat.albedo_color = Color(0.55, 0.28, 0.14)
-	ramp_mat.metallic = 0.45
-	ramp_mat.roughness = 0.75
+	var deck_mat := WastelandMaterials.get_rusted_steel_material(Color(0.52, 0.28, 0.15), true)
+	var steel_mat := WastelandMaterials.get_gunmetal_material()
+	var haz_mat := WastelandMaterials.get_hazard_stripe_material()
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(1.0, 0.62, 0.12)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.55, 0.08)
+	beacon_mat.emission_energy_multiplier = 2.8
+
+	var wedge_mesh := _create_wedge_mesh(7.6, 1.85, 8.6)
 
 	for idx in ramp_indices:
 		var p := sample_points[idx]
 		var tang := sample_tangents[idx]
 		var yaw := atan2(tang.x, tang.z)
 
-		var ramp := MeshInstance3D.new()
-		var rm := BoxMesh.new()
-		rm.size = Vector3(7.5, 0.45, 8.0)
-		ramp.mesh = rm
-		ramp.material_override = ramp_mat
-		ramp.position = p + Vector3(0, 0.75, 0)
-		ramp.rotation = Vector3(-0.22, yaw, 0.0)
-		add_child(ramp)
+		var ramp_root := Node3D.new()
+		ramp_root.position = p + Vector3(0, 0.03, 0)
+		ramp_root.rotation.y = yaw
+		add_child(ramp_root)
+
+		# Solid beveled steel wedge flush with road
+		var wedge := MeshInstance3D.new()
+		wedge.mesh = wedge_mesh
+		wedge.material_override = deck_mat
+		ramp_root.add_child(wedge)
+
+		# Hazard chevron takeoff lip along top edge
+		var lip := _add_box(ramp_root, Vector3(7.7, 0.22, 0.95), Vector3(0, 1.76, 3.85), haz_mat)
+		lip.rotation_degrees.x = -12.0
+
+		# Heavy I-beam side rails + amber beacon flares on corners
+		for side: float in [-1.0, 1.0]:
+			var sx := side * 3.85
+			var rail := _add_box(ramp_root, Vector3(0.28, 0.42, 8.7), Vector3(sx, 0.95, 0.0), steel_mat)
+			rail.rotation_degrees.x = -12.1
+			_add_box(ramp_root, Vector3(0.32, 2.25, 0.32), Vector3(sx, 1.12, 4.15), steel_mat)
+
+			var flare := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.24
+			sm.height = 0.48
+			flare.mesh = sm
+			flare.material_override = beacon_mat
+			flare.position = Vector3(sx, 2.35, 4.15)
+			ramp_root.add_child(flare)
 
 		ramp_zones.append({
 			"pos": p,
@@ -333,17 +521,75 @@ func _build_ramps() -> void:
 		})
 
 
+func _create_wedge_mesh(width: float, height: float, length: float) -> ArrayMesh:
+	var hw := width * 0.5
+	var hl := length * 0.5
+	# Entry at -Z (y=0), takeoff crest at +Z (y=height)
+	var fl := Vector3(-hw, 0.0, -hl)
+	var fr := Vector3(hw, 0.0, -hl)
+	var bl := Vector3(-hw, 0.0, hl)
+	var br := Vector3(hw, 0.0, hl)
+	var tl := Vector3(-hw, height, hl)
+	var tr := Vector3(hw, height, hl)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Sloped top deck
+	_quad(st, fl, fr, tr, tl)
+	# Back vertical wall
+	_quad(st, bl, tl, tr, br)
+	# Left triangle side
+	_tri(st, fl, tl, bl)
+	# Right triangle side
+	_tri(st, fr, br, tr)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+	st.set_uv(Vector2(0, 0))
+	st.add_vertex(a)
+	st.set_uv(Vector2(1, 0))
+	st.add_vertex(b)
+	st.set_uv(Vector2(0.5, 1))
+	st.add_vertex(c)
+
+
+func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	st.set_uv(Vector2(0, 0))
+	st.add_vertex(a)
+	st.set_uv(Vector2(1, 0))
+	st.add_vertex(b)
+	st.set_uv(Vector2(1, 1))
+	st.add_vertex(c)
+
+	st.set_uv(Vector2(0, 0))
+	st.add_vertex(a)
+	st.set_uv(Vector2(1, 1))
+	st.add_vertex(c)
+	st.set_uv(Vector2(0, 1))
+	st.add_vertex(d)
+
+
 func _build_scenery(rng: RandomNumberGenerator) -> void:
-	var mesa_mat := StandardMaterial3D.new()
-	mesa_mat.albedo_color = track_data.get("ground_color", Color(0.62, 0.36, 0.2)).darkened(0.22)
-	mesa_mat.roughness = 0.95
+	var track_id: String = track_data.get("id", "rust_canyon")
+	var ground_col: Color = track_data.get("ground_color", Color(0.62, 0.36, 0.2))
+	var mesa_mat := WastelandMaterials.get_mesa_rock_material(ground_col.darkened(0.18))
+	var girder_mat := WastelandMaterials.get_rusted_steel_material(Color(0.38, 0.20, 0.13), false)
+	var corr_mat := WastelandMaterials.get_rusted_steel_material(Color(0.52, 0.28, 0.16), true)
+	var gun_mat := WastelandMaterials.get_gunmetal_material()
+	var conc_mat := WastelandMaterials.get_concrete_material()
+	var haz_mat := WastelandMaterials.get_hazard_stripe_material()
 
-	var girder_mat := StandardMaterial3D.new()
-	girder_mat.albedo_color = Color(0.38, 0.20, 0.14)
-	girder_mat.metallic = 0.6
-	girder_mat.roughness = 0.72
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(1.0, 0.45, 0.08)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.35, 0.06)
+	beacon_mat.emission_energy_multiplier = 2.6
 
-	# Rusted overhead arches along track
+	# Industrial rusted overhead arches along track
 	for frac in [0.15, 0.42, 0.62, 0.85]:
 		var idx := int(SAMPLE_COUNT * frac)
 		var p := sample_points[idx]
@@ -353,40 +599,194 @@ func _build_scenery(rng: RandomNumberGenerator) -> void:
 		arch.position = p
 		arch.rotation.y = yaw
 		add_child(arch)
-		for side in [-1.0, 1.0]:
-			var leg := MeshInstance3D.new()
-			var lm := BoxMesh.new()
-			lm.size = Vector3(0.9, 7.2, 0.9)
-			leg.mesh = lm
-			leg.material_override = girder_mat
-			leg.position = Vector3(side * (ROAD_WIDTH * 0.5 + 1.8), 3.6, 0)
-			leg.rotation.z = side * 0.14
-			arch.add_child(leg)
-		var top := MeshInstance3D.new()
-		var tm := BoxMesh.new()
-		tm.size = Vector3(ROAD_WIDTH + 3.2, 0.8, 0.9)
-		top.mesh = tm
-		top.material_override = girder_mat
-		top.position = Vector3(0, 7.0, 0)
-		arch.add_child(top)
 
-	# Wasteland mesas & rock spires outside track corridor
-	for _i in range(42):
+		var leg_x := ROAD_WIDTH * 0.5 + 2.1
+		for side: float in [-1.0, 1.0]:
+			_add_box(arch, Vector3(2.0, 0.75, 2.0), Vector3(side * leg_x, 0.35, 0.0), conc_mat)
+			var leg_a := _add_box(arch, Vector3(0.42, 7.6, 0.42), Vector3(side * leg_x, 3.85, -0.45), girder_mat)
+			leg_a.rotation.z = side * 0.12
+			var leg_b := _add_box(arch, Vector3(0.42, 7.6, 0.42), Vector3(side * leg_x, 3.85, 0.45), girder_mat)
+			leg_b.rotation.z = side * 0.12
+			# Corner gusset brace
+			var gusset := _add_box(arch, Vector3(0.28, 2.6, 0.28), Vector3(side * (leg_x - 1.35), 6.45, 0.0), gun_mat)
+			gusset.rotation_degrees.z = side * 44.0
+
+		# Overhead truss beam + refinery pipe conduit + weathered corrugated signboard
+		_add_box(arch, Vector3(ROAD_WIDTH + 3.6, 0.65, 1.15), Vector3(0, 7.35, 0), girder_mat)
+		var pipe := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.28
+		pm.bottom_radius = 0.28
+		pm.height = ROAD_WIDTH + 4.0
+		pipe.mesh = pm
+		pipe.material_override = gun_mat
+		pipe.rotation_degrees.z = 90.0
+		pipe.position = Vector3(0, 8.05, 0)
+		arch.add_child(pipe)
+
+		_add_box(arch, Vector3(6.8, 1.15, 0.22), Vector3(0, 7.35, 0.68), corr_mat)
+		_add_box(arch, Vector3(7.0, 0.24, 0.28), Vector3(0, 6.72, 0.68), haz_mat)
+
+		# Warning beacon on crown
+		var lamp := MeshInstance3D.new()
+		var lm := SphereMesh.new()
+		lm.radius = 0.26
+		lm.height = 0.52
+		lamp.mesh = lm
+		lamp.material_override = beacon_mat
+		lamp.position = Vector3(0, 8.5, 0)
+		arch.add_child(lamp)
+
+	# Sculpted multi-tiered stratified wasteland mesas & jagged rock spires
+	for _i in range(44):
 		var angle := rng.randf() * TAU
-		var dist := rng.randf_range(28.0, 220.0)
+		var dist := rng.randf_range(30.0, 235.0)
 		var candidate := Vector3(80.0 + cos(angle) * dist, 0.0, sin(angle) * dist)
-		if _min_dist_to_track(candidate) < ROAD_WIDTH * 0.9 + 6.0:
+		if _min_dist_to_track(candidate) < ROAD_WIDTH * 0.95 + 7.0:
 			continue
+		var top_r := rng.randf_range(4.0, 14.0)
+		var bot_r := top_r * rng.randf_range(1.45, 2.05)
+		var h := rng.randf_range(10.0, 38.0)
 		var mesa := MeshInstance3D.new()
-		var mm := CylinderMesh.new()
-		mm.top_radius = rng.randf_range(4.0, 13.0)
-		mm.bottom_radius = mm.top_radius * rng.randf_range(1.25, 1.7)
-		mm.height = rng.randf_range(9.0, 34.0)
-		mm.radial_segments = 7
-		mesa.mesh = mm
+		mesa.mesh = _create_sculpted_mesa_mesh(top_r, bot_r, h, rng)
 		mesa.material_override = mesa_mat
-		mesa.position = candidate + Vector3(0, mm.height * 0.5 - 0.5, 0)
+		mesa.position = candidate + Vector3(0, -0.35, 0)
+		mesa.rotation.y = rng.randf() * TAU
 		add_child(mesa)
+
+	# Wasteland roadside props: rusted oil drum clusters, scrap barricades, boulders, silos/smokestacks
+	var drum_mesh := CylinderMesh.new()
+	drum_mesh.top_radius = 0.44
+	drum_mesh.bottom_radius = 0.44
+	drum_mesh.height = 1.15
+	drum_mesh.radial_segments = 12
+
+	var boulder_mesh := SphereMesh.new()
+	boulder_mesh.radius = 1.2
+	boulder_mesh.height = 1.5
+	boulder_mesh.radial_segments = 8
+	boulder_mesh.rings = 5
+
+	for _p in range(38):
+		var idx := rng.randi_range(0, SAMPLE_COUNT - 1)
+		var side := 1.0 if rng.randf() > 0.5 else -1.0
+		var lat_dist := ROAD_WIDTH * 0.5 + rng.randf_range(4.2, 16.5)
+		var pos := sample_points[idx] + sample_rights[idx] * lat_dist * side
+		if _min_dist_to_track(pos) < ROAD_WIDTH * 0.5 + 3.0:
+			continue
+		var prop_type := rng.randi_range(0, 3)
+		if prop_type == 0:
+			# Cluster of 3 rusted oil drums
+			for d in range(3):
+				var drum := MeshInstance3D.new()
+				drum.mesh = drum_mesh
+				drum.material_override = corr_mat if d % 2 == 0 else haz_mat
+				drum.position = pos + Vector3(cos(d * 2.1) * 0.65, 0.54, sin(d * 2.1) * 0.65)
+				drum.rotation.y = rng.randf() * TAU
+				add_child(drum)
+		elif prop_type == 1:
+			# Corrugated scrap barricade wall
+			var wall := _add_box(self, Vector3(3.8, 1.9, 0.25), pos + Vector3(0, 0.92, 0), corr_mat)
+			wall.rotation = Vector3(rng.randf_range(-0.1, 0.1), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))
+		elif prop_type == 2:
+			# Craggy boulder cluster
+			for b in range(2):
+				var rock := MeshInstance3D.new()
+				rock.mesh = boulder_mesh
+				rock.material_override = mesa_mat
+				var sc := rng.randf_range(0.65, 1.65)
+				rock.scale = Vector3(sc * 1.2, sc * 0.72, sc)
+				rock.position = pos + Vector3(b * 1.4, sc * 0.35, b * 0.8)
+				rock.rotation.y = rng.randf() * TAU
+				add_child(rock)
+		else:
+			# Industrial fuel silo / refinery stack (glowing forge vent in Smelter Foundry)
+			var silo := Node3D.new()
+			silo.position = pos
+			add_child(silo)
+			var body := MeshInstance3D.new()
+			var sm := CylinderMesh.new()
+			var s_h := rng.randf_range(6.5, 14.0) if track_id == "smelter_foundry" else rng.randf_range(4.2, 7.5)
+			sm.top_radius = 1.35 if track_id == "smelter_foundry" else 2.2
+			sm.bottom_radius = sm.top_radius * 1.12
+			sm.height = s_h
+			sm.radial_segments = 14
+			body.mesh = sm
+			body.material_override = gun_mat if track_id == "smelter_foundry" else girder_mat
+			body.position.y = s_h * 0.5
+			silo.add_child(body)
+
+			if track_id == "smelter_foundry":
+				var glow := MeshInstance3D.new()
+				var gm := CylinderMesh.new()
+				gm.top_radius = 1.15
+				gm.bottom_radius = 1.15
+				gm.height = 0.35
+				glow.mesh = gm
+				glow.material_override = beacon_mat
+				glow.position.y = s_h + 0.1
+				silo.add_child(glow)
+
+
+func _create_sculpted_mesa_mesh(top_r: float, bot_r: float, height: float, rng: RandomNumberGenerator) -> ArrayMesh:
+	# Multi-tier displaced rock mesa with talus skirt, sheer stratified cliff, and flat cap
+	var segs := 14
+	var tiers := [
+		{"y": 0.0, "r": bot_r * 1.18, "j": 0.24},
+		{"y": height * 0.26, "r": bot_r * 0.88, "j": 0.20},
+		{"y": height * 0.58, "r": lerpf(bot_r, top_r, 0.58), "j": 0.17},
+		{"y": height * 0.86, "r": top_r * 1.08, "j": 0.14},
+		{"y": height, "r": top_r, "j": 0.10},
+	]
+	var angular_jitter: Array[float] = []
+	for s in range(segs):
+		angular_jitter.append(rng.randf_range(-1.0, 1.0))
+
+	var rings: Array = []
+	for t_idx in range(tiers.size()):
+		var td: Dictionary = tiers[t_idx]
+		var ring: PackedVector3Array = PackedVector3Array()
+		for s in range(segs):
+			var a := float(s) / float(segs) * TAU
+			var jitter := 1.0 + angular_jitter[s] * float(td["j"]) + rng.randf_range(-0.06, 0.06)
+			var rad: float = float(td["r"]) * jitter
+			ring.append(Vector3(cos(a) * rad, float(td["y"]), sin(a) * rad))
+		rings.append(ring)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	for t_idx in range(rings.size() - 1):
+		var r_lo: PackedVector3Array = rings[t_idx]
+		var r_hi: PackedVector3Array = rings[t_idx + 1]
+		for s in range(segs):
+			var sn := (s + 1) % segs
+			var a := r_lo[s]
+			var b := r_lo[sn]
+			var c := r_hi[sn]
+			var d := r_hi[s]
+			_quad(st, a, b, c, d)
+
+	# Flat plateau cap
+	var top_ring: PackedVector3Array = rings[rings.size() - 1]
+	var center_top := Vector3(0.0, height + 0.35, 0.0)
+	for s in range(segs):
+		var sn := (s + 1) % segs
+		_tri(st, top_ring[s], top_ring[sn], center_top)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
 
 
 func _prepare_hazard_spawn_data() -> void:

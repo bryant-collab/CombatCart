@@ -147,41 +147,56 @@ func _build_hud() -> void:
 	_hud_layer = CanvasLayer.new()
 	add_child(_hud_layer)
 
+	# Top-left framed steel telemetry plate (Position, Lap, Scrap Wallet)
+	var tl_panel := PanelContainer.new()
+	tl_panel.position = Vector2(20, 18)
+	tl_panel.add_theme_stylebox_override("panel", WastelandUI.make_hud_panel_style(WastelandUI.COL_ACCENT))
+	_hud_layer.add_child(tl_panel)
+
 	var top_left := VBoxContainer.new()
-	top_left.position = Vector2(22, 18)
-	_hud_layer.add_child(top_left)
+	top_left.add_theme_constant_override("separation", 2)
+	tl_panel.add_child(top_left)
 
 	_lbl_pos = _make_hud_label(34, Color(0.98, 0.72, 0.22))
-	_lbl_lap = _make_hud_label(20, Color(0.92, 0.88, 0.80))
-	_lbl_scrap = _make_hud_label(22, Color(1.0, 0.82, 0.26))
+	_lbl_lap = _make_hud_label(18, Color(0.92, 0.88, 0.80))
+	_lbl_scrap = _make_hud_label(20, Color(1.0, 0.82, 0.26))
 	top_left.add_child(_lbl_pos)
 	top_left.add_child(_lbl_lap)
 	top_left.add_child(_lbl_scrap)
 
-	# Warlord Contracts (top-right)
-	_lbl_contracts = _make_hud_label(15, Color(0.92, 0.84, 0.68))
-	_lbl_contracts.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_lbl_contracts.position = Vector2(-340, 18)
-	_lbl_contracts.custom_minimum_size = Vector2(320, 110)
+	# Warlord Contracts framed plate (top-right)
+	var tr_panel := PanelContainer.new()
+	tr_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	tr_panel.position = Vector2(-360, 18)
+	tr_panel.custom_minimum_size = Vector2(340, 0)
+	tr_panel.add_theme_stylebox_override("panel", WastelandUI.make_hud_panel_style(WastelandUI.COL_BORDER))
+	_hud_layer.add_child(tr_panel)
+
+	_lbl_contracts = _make_hud_label(14, Color(0.94, 0.86, 0.70))
 	_lbl_contracts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_hud_layer.add_child(_lbl_contracts)
+	tr_panel.add_child(_lbl_contracts)
 
-	# Bottom-right Speed + Weapons
+	# Bottom-right framed Speedometer + Hardpoint Weapons plate
+	var br_panel := PanelContainer.new()
+	br_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	br_panel.position = Vector2(-415, -152)
+	br_panel.custom_minimum_size = Vector2(395, 0)
+	br_panel.add_theme_stylebox_override("panel", WastelandUI.make_hud_panel_style(WastelandUI.COL_BORDER))
+	_hud_layer.add_child(br_panel)
+
 	var bot_right := VBoxContainer.new()
-	bot_right.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	bot_right.position = Vector2(-390, -145)
-	bot_right.custom_minimum_size = Vector2(370, 130)
-	_hud_layer.add_child(bot_right)
+	bot_right.add_theme_constant_override("separation", 4)
+	br_panel.add_child(bot_right)
 
-	_lbl_speed = _make_hud_label(28, Color(0.95, 0.90, 0.82))
+	_lbl_speed = _make_hud_label(28, Color(0.98, 0.92, 0.82))
 	_lbl_speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_lbl_weapons = _make_hud_label(15, Color(0.88, 0.82, 0.72))
+	_lbl_weapons = _make_hud_label(14, Color(0.90, 0.84, 0.74))
 	_lbl_weapons.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	bot_right.add_child(_lbl_speed)
 	bot_right.add_child(_lbl_weapons)
 
 	# Center Countdown / Race Event Banner
-	_lbl_banner = _make_hud_label(54, Color(1.0, 0.65, 0.15))
+	_lbl_banner = _make_hud_label(56, Color(1.0, 0.65, 0.15))
 	_lbl_banner.set_anchors_preset(Control.PRESET_CENTER)
 	_lbl_banner.position = Vector2(-300, -120)
 	_lbl_banner.custom_minimum_size = Vector2(600, 90)
@@ -443,6 +458,7 @@ func _step_projectiles(dt: float) -> void:
 				if is_instance_valid(t) and t.alive:
 					if p.global_position.distance_to(t.global_position + Vector3(0, 3.0, 0)) < 4.5:
 						t.destroy()
+						WastelandVFX.spawn_explosion(self, t.global_position + Vector3(0, 2.8, 0), 1.4, true)
 						AudioEngine.play_3d("explosion", t.global_position, self, 0.0, 0.95, 100.0)
 						var shooter := _find_kart(p.owner_id)
 						if shooter != null:
@@ -471,6 +487,7 @@ func _step_projectiles(dt: float) -> void:
 							if attacker.is_local_player:
 								_show_alert("HARPOON SLINGSHOT!")
 						_apply_combat_hit(attacker, k, p.weapon_id, true)
+						WastelandVFX.spawn_explosion(self, k.global_position + Vector3(0, 1.1, 0), 0.95, true)
 					hit_something = true
 					break
 
@@ -487,6 +504,7 @@ func _step_mortars(dt: float) -> void:
 			continue
 		if not m.step(dt):
 			var impact := Vector3(m.global_position.x, 0.0, m.global_position.z)
+			WastelandVFX.spawn_explosion(self, impact + Vector3(0, 0.4, 0), 1.75, true)
 			AudioEngine.play_3d("explosion", impact, self, 1.0, 0.78, 120.0)
 
 			# Leave persistent crater across all remaining laps!
@@ -556,6 +574,7 @@ func _step_hazards(dt: float) -> void:
 						_pay_chaos_royalty(h.owner_id, 25)
 				elif h.hazard_type == "mine":
 					var res := k.take_hit(true)
+					WastelandVFX.spawn_explosion(self, h.global_position + Vector3(0, 0.5, 0), 1.25, true)
 					if not res["blocked_by_invuln"]:
 						_pay_chaos_royalty(h.owner_id, 28)
 						_scatter_vulture_salvage(k.global_position, 2)

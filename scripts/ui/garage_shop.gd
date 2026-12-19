@@ -155,40 +155,127 @@ func _build_3d_garage_stage(svp: SubViewport) -> void:
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.09, 0.07, 0.06)
+	env.background_color = Color(0.07, 0.055, 0.045)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.42, 0.32)
-	env.ambient_light_energy = 0.9
+	env.ambient_light_color = Color(0.55, 0.42, 0.30)
+	env.ambient_light_energy = 0.75
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.14, 0.10, 0.08)
+	env.fog_density = 0.022
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.6
+	env.glow_bloom = 0.14
 	var we := WorldEnvironment.new()
 	we.environment = env
 	stage.add_child(we)
 
 	var key_light := DirectionalLight3D.new()
-	key_light.light_color = Color(1.0, 0.82, 0.58)
-	key_light.light_energy = 1.65
-	key_light.rotation_degrees = Vector3(-42.0, 35.0, 0.0)
+	key_light.light_color = Color(1.0, 0.80, 0.52)
+	key_light.light_energy = 1.85
+	key_light.shadow_enabled = true
+	key_light.rotation_degrees = Vector3(-44.0, 34.0, 0.0)
 	stage.add_child(key_light)
 
 	var rim := OmniLight3D.new()
-	rim.light_color = Color(0.3, 0.65, 1.0)
-	rim.light_energy = 2.0
-	rim.position = Vector3(-4.0, 3.0, -3.5)
+	rim.light_color = Color(0.28, 0.72, 1.0)
+	rim.light_energy = 2.6
+	rim.omni_range = 12.0
+	rim.position = Vector3(-4.2, 3.2, -3.4)
 	stage.add_child(rim)
 
-	# Hydraulic Garage Lift Platform
+	var overhead := OmniLight3D.new()
+	overhead.light_color = Color(1.0, 0.72, 0.36)
+	overhead.light_energy = 2.2
+	overhead.omni_range = 11.0
+	overhead.position = Vector3(0.0, 5.2, 0.5)
+	stage.add_child(overhead)
+
+	var armor_mat := WastelandMaterials.get_riveted_armor_material(Color(0.36, 0.32, 0.28))
+	var haz_mat := WastelandMaterials.get_hazard_stripe_material()
+	var gun_mat := WastelandMaterials.get_gunmetal_material()
+	var corr_mat := WastelandMaterials.get_rusted_steel_material(Color(0.36, 0.20, 0.12), true)
+	var conc_mat := WastelandMaterials.get_concrete_material(Color(0.24, 0.21, 0.19))
+
+	# Garage concrete workshop floor
+	var floor_mi := MeshInstance3D.new()
+	var fm := PlaneMesh.new()
+	fm.size = Vector2(28.0, 28.0)
+	floor_mi.mesh = fm
+	floor_mi.material_override = conc_mat
+	floor_mi.position = Vector3(0.0, -0.78, 0.0)
+	stage.add_child(floor_mi)
+
+	# Hydraulic Turntable Lift Platform + Hazard Rim Collar + Center Piston
 	var lift := MeshInstance3D.new()
 	var lm := CylinderMesh.new()
-	lm.top_radius = 3.2
-	lm.bottom_radius = 3.5
-	lm.height = 0.45
+	lm.top_radius = 3.25
+	lm.bottom_radius = 3.45
+	lm.height = 0.36
+	lm.radial_segments = 24
 	lift.mesh = lm
-	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = Color(0.28, 0.22, 0.18)
-	lmat.metallic = 0.7
-	lmat.roughness = 0.55
-	lift.material_override = lmat
-	lift.position = Vector3(0, -0.25, 0)
+	lift.material_override = armor_mat
+	lift.position = Vector3(0, -0.22, 0)
 	stage.add_child(lift)
+
+	var collar := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 3.38
+	cm.bottom_radius = 3.52
+	cm.height = 0.18
+	cm.radial_segments = 24
+	collar.mesh = cm
+	collar.material_override = haz_mat
+	collar.position = Vector3(0, -0.32, 0)
+	stage.add_child(collar)
+
+	var piston := MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.65
+	pm.bottom_radius = 0.82
+	pm.height = 0.55
+	piston.mesh = pm
+	piston.material_override = gun_mat
+	piston.position = Vector3(0, -0.58, 0)
+	stage.add_child(piston)
+
+	# Corrugated Scrapyard Welding Bay Backdrop Walls & Steel I-Beam Columns
+	var back_wall := MeshInstance3D.new()
+	var bwm := BoxMesh.new()
+	bwm.size = Vector3(18.0, 8.5, 0.35)
+	back_wall.mesh = bwm
+	back_wall.material_override = corr_mat
+	back_wall.position = Vector3(-1.5, 3.2, -6.2)
+	stage.add_child(back_wall)
+
+	var side_wall := MeshInstance3D.new()
+	var swm := BoxMesh.new()
+	swm.size = Vector3(0.35, 8.5, 16.0)
+	side_wall.mesh = swm
+	side_wall.material_override = corr_mat
+	side_wall.position = Vector3(-7.2, 3.2, 0.5)
+	stage.add_child(side_wall)
+
+	for px in [-5.8, -1.5, 2.8]:
+		var col := MeshInstance3D.new()
+		var colm := BoxMesh.new()
+		colm.size = Vector3(0.45, 8.5, 0.45)
+		col.mesh = colm
+		col.material_override = gun_mat
+		col.position = Vector3(px, 3.2, -5.9)
+		stage.add_child(col)
+
+	# Workshop oil drum props in back corner
+	var drum_m := CylinderMesh.new()
+	drum_m.top_radius = 0.44
+	drum_m.bottom_radius = 0.44
+	drum_m.height = 1.15
+	for i in range(2):
+		var drum := MeshInstance3D.new()
+		drum.mesh = drum_m
+		drum.material_override = haz_mat if i == 0 else corr_mat
+		drum.position = Vector3(-4.8 + i * 0.95, -0.20, -4.4 + i * 0.35)
+		stage.add_child(drum)
 
 	var me: Dictionary = GameState.players[GameState.local_player_id]
 	_preview_kart = WarKart.new()
@@ -196,9 +283,9 @@ func _build_3d_garage_stage(svp: SubViewport) -> void:
 	stage.add_child(_preview_kart)
 
 	var cam := Camera3D.new()
-	cam.fov = 48.0
+	cam.fov = 46.0
 	stage.add_child(cam)
-	cam.look_at_from_position(Vector3(4.6, 3.0, 5.2), Vector3(0, 1.0, 0), Vector3.UP)
+	cam.look_at_from_position(Vector3(4.6, 2.95, 5.2), Vector3(0, 1.0, 0), Vector3.UP)
 
 
 func _process(dt: float) -> void:

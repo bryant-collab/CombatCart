@@ -68,5 +68,70 @@ func _ready() -> void:
 	podium.queue_free()
 	print("[PASS] Cup Podium screen instantiated")
 
+	# 7. Verify all non-GLB tracks, weapon assemblies, hazards, projectiles & VFX
+	for td in ItemCatalog.tracks:
+		var tb := TrackBuilder.new()
+		add_child(tb)
+		tb.build_track(td)
+		assert(tb.sample_points.size() == TrackBuilder.SAMPLE_COUNT, "Track build failed: " + td["id"])
+		tb.queue_free()
+
+	var weapon_combos := [
+		{"front": "sawblade_ram", "rear": "flare_launcher", "roof": "napalm_tanker"},
+		{"front": "grinder_harpoon", "rear": "oil_slick", "roof": "thunder_spears"},
+		{"front": "shortcut_breacher", "rear": "mine_dropper", "roof": "napalm_tanker"},
+		{"front": "sawblade_ram", "rear": "smoke_screen", "roof": "thunder_spears"},
+	]
+	for wc in weapon_combos:
+		var prof := {
+			"id": 99, "name": "TEST", "color": Color(0.9, 0.35, 0.12), "is_bot": false,
+			"loadout": {
+				"front": wc["front"], "front_ammo": 3,
+				"rear": wc["rear"], "rear_ammo": 3,
+				"roof": wc["roof"], "roof_ammo": 2,
+				"armor": 3, "nitro": 4, "knobby_tires": true,
+			},
+		}
+		var wk := WarKart.new()
+		add_child(wk)
+		wk.setup(prof, false, true)
+		wk.trigger_weld_flash()
+		wk.step_preview(0.1)
+		wk.queue_free()
+
+	for htype in ["crater", "napalm_wall", "oil_slick", "mine", "smoke"]:
+		var hz := WastelandHazards.PersistentHazard.new()
+		add_child(hz)
+		hz.setup(1, htype, Vector3.ZERO, 0.5)
+		hz.step(0.1)
+		hz.queue_free()
+
+	for wtype in ["scrap_cannon", "sawblade_ram", "thunder_spears", "turret_rocket", "grinder_harpoon", "shortcut_breacher"]:
+		var pr := WastelandHazards.ScrapProjectile.new()
+		add_child(pr)
+		pr.setup(1, wtype, Vector3(0, 1, 0), Vector3.FORWARD, 40.0, Color(1.0, 0.5, 0.1))
+		pr.step(0.05)
+		pr.queue_free()
+
+	var ms := WastelandHazards.MortarShell.new()
+	add_child(ms)
+	ms.setup(1, "bridge_mortar", Vector3.ZERO, Vector3.FORWARD)
+	ms.step(0.05)
+	ms.queue_free()
+
+	var br := WastelandHazards.FragileBridge.new()
+	add_child(br)
+	br.setup(Vector3.ZERO, 0.0)
+	br.crack()
+	br.collapse()
+	br.queue_free()
+
+	var gt := WastelandHazards.ChainedGate.new()
+	add_child(gt)
+	gt.setup(Vector3.ZERO, 0.0)
+	gt.breach()
+	gt.queue_free()
+	print("[PASS] All non-GLB tracks, weapon rigs, hazards, projectiles & VFX verified")
+
 	print("=== ALL SMOKE TESTS PASSED ===")
 	get_tree().quit(0)
