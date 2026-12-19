@@ -3,6 +3,7 @@ extends Control
 
 signal start_solo_cup
 signal enter_lobby
+signal open_options
 
 var _name_input: LineEdit = null
 var _bots_spin: SpinBox = null
@@ -10,6 +11,7 @@ var _host_port_input: LineEdit = null
 var _code_input: LineEdit = null
 var _ip_input: LineEdit = null
 var _join_port_input: LineEdit = null
+var _controls_label: Label = null
 var _status_label: Label = null
 
 
@@ -54,6 +56,18 @@ func _ready() -> void:
 	_bots_spin.value = 3
 	_bots_spin.custom_minimum_size = Vector2(90, 38)
 	callsign_row.add_child(_bots_spin)
+
+	var top_spacer := Control.new()
+	top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	callsign_row.add_child(top_spacer)
+
+	var btn_options := WastelandUI.make_button("OPTIONS / CONTROLS [ESC]", WastelandUI.COL_BORDER, 38)
+	btn_options.custom_minimum_size = Vector2(240, 38)
+	btn_options.pressed.connect(func() -> void:
+		AudioEngine.play_2d("stamp", -4.0)
+		open_options.emit()
+	)
+	callsign_row.add_child(btn_options)
 
 	# 3-Column Action Grid: Solo Cup | Host Lobby (UPnP + Code) | Join (Code + Direct IP)
 	var cols := HBoxContainer.new()
@@ -119,17 +133,17 @@ func _ready() -> void:
 	join_v.add_child(btn_join_ip)
 
 	# Controls footer + Status line
-	var ctrl := WastelandUI.make_label(
-		"CONTROLS:  [W/A/S/D or Arrows] Drive   ·   [SHIFT] Drift   ·   [SPACE] Nitro   ·   [Q / J] Front Weapon   ·   [E / K] Rear Defense/Trap   ·   [R / L] Roof Heavy",
-		14, WastelandUI.COL_MUTED
-	)
-	root_v.add_child(ctrl)
+	_controls_label = WastelandUI.make_label("", 13, WastelandUI.COL_MUTED)
+	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root_v.add_child(_controls_label)
+	_refresh_controls_footer()
 
 	_status_label = WastelandUI.make_label("", 15, WastelandUI.COL_SPECIAL)
 	root_v.add_child(_status_label)
 
 	NetworkManager.connection_succeeded.connect(_on_net_connected)
 	NetworkManager.connection_failed.connect(_on_net_failed)
+	ControlsManager.bindings_changed.connect(_refresh_controls_footer)
 
 
 func _exit_tree() -> void:
@@ -137,6 +151,27 @@ func _exit_tree() -> void:
 		NetworkManager.connection_succeeded.disconnect(_on_net_connected)
 	if NetworkManager.connection_failed.is_connected(_on_net_failed):
 		NetworkManager.connection_failed.disconnect(_on_net_failed)
+	if ControlsManager.bindings_changed.is_connected(_refresh_controls_footer):
+		ControlsManager.bindings_changed.disconnect(_refresh_controls_footer)
+
+
+func _refresh_controls_footer() -> void:
+	if _controls_label == null:
+		return
+	var dev := ControlsManager.DEVICE_CONTROLLER if ControlsManager.has_connected_controller() else ControlsManager.DEVICE_KEYBOARD
+	var tag := "XBOX" if dev == ControlsManager.DEVICE_CONTROLLER else "KEYBOARD"
+	_controls_label.text = "CONTROLS (%s):  [%s / %s] Drive  ·  [%s / %s] Steer  ·  [%s] Drift  ·  [%s] Nitro  ·  [%s] Front  ·  [%s] Rear  ·  [%s] Roof  ·  [ESC] Options" % [
+		tag,
+		ControlsManager.format_action_binding("accelerate", dev),
+		ControlsManager.format_action_binding("brake", dev),
+		ControlsManager.format_action_binding("steer_left", dev),
+		ControlsManager.format_action_binding("steer_right", dev),
+		ControlsManager.format_action_binding("drift", dev),
+		ControlsManager.format_action_binding("nitro", dev),
+		ControlsManager.format_action_binding("fire_front", dev),
+		ControlsManager.format_action_binding("fire_rear", dev),
+		ControlsManager.format_action_binding("fire_roof", dev),
+	]
 
 
 func _make_card(title_text: String, border: Color) -> PanelContainer:

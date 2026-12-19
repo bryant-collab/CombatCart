@@ -860,10 +860,11 @@ func _update_hud() -> void:
 	_lbl_speed.text = "%d KM/H" % int(absf(local_kart.speed) * 3.6)
 
 	var lo := local_kart.loadout
-	var f_txt := _fmt_slot("Q/J FRONT", lo.get("front", ""), lo.get("front_ammo", 0))
-	var r_txt := _fmt_slot("E/K REAR", lo.get("rear", ""), lo.get("rear_ammo", 0))
-	var t_txt := _fmt_slot("R/L ROOF", lo.get("roof", ""), lo.get("roof_ammo", 0))
-	_lbl_weapons.text = "%s\n%s\n%s\n[SPACE] NITRO: %d   |   ARMOR PLATES: %d" % [f_txt, r_txt, t_txt, lo.get("nitro", 0), lo.get("armor", 0)]
+	var f_txt := _fmt_slot("%s FRONT" % ControlsManager.format_hud_prompt("fire_front"), lo.get("front", ""), lo.get("front_ammo", 0))
+	var r_txt := _fmt_slot("%s REAR" % ControlsManager.format_hud_prompt("fire_rear"), lo.get("rear", ""), lo.get("rear_ammo", 0))
+	var t_txt := _fmt_slot("%s ROOF" % ControlsManager.format_hud_prompt("fire_roof"), lo.get("roof", ""), lo.get("roof_ammo", 0))
+	var nitro_key := ControlsManager.format_hud_prompt("nitro")
+	_lbl_weapons.text = "%s\n%s\n%s\n[%s] NITRO: %d   |   ARMOR PLATES: %d" % [f_txt, r_txt, t_txt, nitro_key, lo.get("nitro", 0), lo.get("armor", 0)]
 
 	var c_lines: Array[String] = ["WARLORD CONTRACTS:"]
 	for c in p["contracts"]:

@@ -157,5 +157,79 @@ func _ready() -> void:
 	fg.queue_free()
 	print("[PASS] All non-GLB tracks, weapon rigs, hazards, projectiles & VFX verified")
 
+	# 8. ControlsManager: Xbox controller defaults, remapping, conflict swap, persistence & reset
+	ControlsManager.reset_to_defaults(false)
+	assert(ControlsManager.format_action_binding("accelerate", ControlsManager.DEVICE_CONTROLLER) == "RT", "Expected RT for Xbox accelerate")
+	assert(ControlsManager.format_action_binding("brake", ControlsManager.DEVICE_CONTROLLER) == "LT", "Expected LT for Xbox brake")
+	assert(ControlsManager.format_action_binding("drift", ControlsManager.DEVICE_CONTROLLER) == "LB", "Expected LB for Xbox drift")
+	assert(ControlsManager.format_action_binding("nitro", ControlsManager.DEVICE_CONTROLLER) == "A", "Expected A for Xbox nitro")
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_CONTROLLER) == "X", "Expected X for Xbox fire_front")
+	assert(ControlsManager.format_action_binding("fire_rear", ControlsManager.DEVICE_CONTROLLER) == "B", "Expected B for Xbox fire_rear")
+	assert(ControlsManager.format_action_binding("fire_roof", ControlsManager.DEVICE_CONTROLLER) == "Y", "Expected Y for Xbox fire_roof")
+
+	# Remap keyboard and Xbox controller bindings
+	var key_f := InputEventKey.new()
+	key_f.physical_keycode = KEY_F
+	assert(ControlsManager.set_action_binding("fire_front", ControlsManager.DEVICE_KEYBOARD, key_f, false), "Expected keyboard remap to succeed")
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_KEYBOARD) == "F", "Expected fire_front keyboard to be F")
+	# Ensure Xbox controller binding for fire_front was preserved
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_CONTROLLER) == "X", "Expected Xbox fire_front to remain X")
+
+	# Remap Xbox nitro to RB, and test conflict swap (binding fire_front to B swaps with fire_rear)
+	var btn_rb := InputEventJoypadButton.new()
+	btn_rb.button_index = JOY_BUTTON_RIGHT_SHOULDER
+	assert(ControlsManager.set_action_binding("nitro", ControlsManager.DEVICE_CONTROLLER, btn_rb, false), "Expected Xbox RB remap to succeed")
+	assert(ControlsManager.format_action_binding("nitro", ControlsManager.DEVICE_CONTROLLER) == "RB", "Expected Xbox nitro to be RB")
+
+	var btn_b := InputEventJoypadButton.new()
+	btn_b.button_index = JOY_BUTTON_B
+	assert(ControlsManager.set_action_binding("fire_front", ControlsManager.DEVICE_CONTROLLER, btn_b, false), "Expected conflict swap remap to succeed")
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_CONTROLLER) == "B", "Expected fire_front Xbox to be B")
+	assert(ControlsManager.format_action_binding("fire_rear", ControlsManager.DEVICE_CONTROLLER) == "X", "Expected fire_rear Xbox to swap to X")
+
+	# Persistence roundtrip to temp file
+	var tmp_cfg := "/tmp/combatcart_test_controls.cfg"
+	assert(ControlsManager.save_bindings(tmp_cfg) == OK, "Expected save_bindings to succeed")
+	ControlsManager.reset_to_defaults(false)
+	assert(ControlsManager.format_action_binding("nitro", ControlsManager.DEVICE_CONTROLLER) == "A", "Expected reset to restore Xbox nitro to A")
+	assert(ControlsManager.load_bindings(tmp_cfg), "Expected load_bindings to succeed")
+	assert(ControlsManager.format_action_binding("nitro", ControlsManager.DEVICE_CONTROLLER) == "RB", "Expected loaded Xbox nitro to be RB")
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_KEYBOARD) == "F", "Expected loaded keyboard fire_front to be F")
+	DirAccess.remove_absolute(tmp_cfg)
+
+	# Reset back to defaults
+	ControlsManager.reset_to_defaults(false)
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_KEYBOARD) == "Q / J", "Expected keyboard fire_front reset to Q / J")
+	assert(ControlsManager.format_action_binding("fire_front", ControlsManager.DEVICE_CONTROLLER) == "X", "Expected Xbox fire_front reset to X")
+	print("[PASS] ControlsManager Xbox defaults, remapping, swap, persistence & reset verified")
+
+	# 9. OptionsMenu + Main startup options & Escape toggle
+	var opt := OptionsMenu.new()
+	add_child(opt)
+	opt.open(true, false)
+	assert(opt.visible, "Expected OptionsMenu to be visible after open()")
+	opt.close()
+	assert(not opt.visible, "Expected OptionsMenu to hide after close()")
+	opt.queue_free()
+
+	var main_scene: PackedScene = load("res://scenes/main.tscn")
+	var main_inst := main_scene.instantiate()
+	add_child(main_inst)
+	assert(main_inst._options_menu != null and main_inst._options_menu.visible, "Expected OptionsMenu to open on game start")
+	var esc_ev := InputEventKey.new()
+	esc_ev.physical_keycode = KEY_ESCAPE
+	esc_ev.pressed = true
+	main_inst._input(esc_ev)
+	assert(not main_inst._options_menu.visible, "Expected Escape to close OptionsMenu")
+	main_inst._input(esc_ev)
+	assert(main_inst._options_menu.visible, "Expected Escape to reopen OptionsMenu")
+	var start_ev := InputEventJoypadButton.new()
+	start_ev.button_index = JOY_BUTTON_START
+	start_ev.pressed = true
+	main_inst._input(start_ev)
+	assert(not main_inst._options_menu.visible, "Expected Xbox Menu (Start) button to close OptionsMenu")
+	main_inst.queue_free()
+	print("[PASS] OptionsMenu startup display and Escape / Xbox Menu toggle verified")
+
 	print("=== ALL SMOKE TESTS PASSED ===")
 	get_tree().quit(0)
