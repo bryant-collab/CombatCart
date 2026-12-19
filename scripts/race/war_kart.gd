@@ -122,40 +122,53 @@ func rebuild_rig_visuals() -> void:
 	rust_mat.metallic = 0.55
 	rust_mat.roughness = 0.72
 
-	# Main war-rig chassis
-	var chassis := MeshInstance3D.new()
-	var cm := BoxMesh.new()
-	cm.size = Vector3(2.2, 0.72, 3.9)
-	chassis.mesh = cm
-	chassis.material_override = body_mat
-	chassis.position = Vector3(0, 0.72, 0)
-	rig_root.add_child(chassis)
+	# Main war-rig chassis (Meshy GLB if available, fallback to primitives)
+	var chassis_model := ModelLibrary.instantiate(
+		"war_kart_chassis",
+		Vector3(0.0, 0.0, 4.2),
+		Vector3(0.0, -90.0, 0.0),
+		true,
+		paint_color,
+		0.36
+	)
+	var has_custom_chassis := chassis_model != null
+	if has_custom_chassis:
+		chassis_model.position = Vector3(0.0, 0.34, 0.0)
+		rig_root.add_child(chassis_model)
+	else:
+		var chassis := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(2.2, 0.72, 3.9)
+		chassis.mesh = cm
+		chassis.material_override = body_mat
+		chassis.position = Vector3(0, 0.72, 0)
+		rig_root.add_child(chassis)
 
-	# Exposed V8 Engine Block on hood
-	var engine := MeshInstance3D.new()
-	var em := BoxMesh.new()
-	em.size = Vector3(0.95, 0.52, 1.1)
-	engine.mesh = em
-	engine.material_override = iron_mat
-	engine.position = Vector3(0, 1.22, -1.05)
-	rig_root.add_child(engine)
+		# Exposed V8 Engine Block on hood
+		var engine := MeshInstance3D.new()
+		var em := BoxMesh.new()
+		em.size = Vector3(0.95, 0.52, 1.1)
+		engine.mesh = em
+		engine.material_override = iron_mat
+		engine.position = Vector3(0, 1.22, -1.05)
+		rig_root.add_child(engine)
 
-	# Roll Cage & Driver Seat
-	for x_side in [-0.85, 0.85]:
-		var bar := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.14, 0.95, 1.55)
-		bar.mesh = bm
-		bar.material_override = iron_mat
-		bar.position = Vector3(x_side, 1.48, 0.25)
-		rig_root.add_child(bar)
-	var roof_plate := MeshInstance3D.new()
-	var rm := BoxMesh.new()
-	rm.size = Vector3(1.85, 0.14, 1.6)
-	roof_plate.mesh = rm
-	roof_plate.material_override = rust_mat
-	roof_plate.position = Vector3(0, 1.96, 0.25)
-	rig_root.add_child(roof_plate)
+		# Roll Cage & Driver Seat
+		for x_side in [-0.85, 0.85]:
+			var bar := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.14, 0.95, 1.55)
+			bar.mesh = bm
+			bar.material_override = iron_mat
+			bar.position = Vector3(x_side, 1.48, 0.25)
+			rig_root.add_child(bar)
+		var roof_plate := MeshInstance3D.new()
+		var rm := BoxMesh.new()
+		rm.size = Vector3(1.85, 0.14, 1.6)
+		roof_plate.mesh = rm
+		roof_plate.material_override = rust_mat
+		roof_plate.position = Vector3(0, 1.96, 0.25)
+		rig_root.add_child(roof_plate)
 
 	# 4 Wheels (chunkier knobby tires if equipped!)
 	var has_knobby: bool = loadout.get("knobby_tires", false)
@@ -163,44 +176,52 @@ func rebuild_rig_visuals() -> void:
 	tire_mat.albedo_color = Color(0.12, 0.11, 0.10) if not has_knobby else Color(0.18, 0.15, 0.12)
 	tire_mat.roughness = 0.95
 	var w_positions := [
-		Vector3(-1.25, 0.48, -1.25),
-		Vector3(1.25, 0.48, -1.25),
-		Vector3(-1.28, 0.54, 1.25),
-		Vector3(1.28, 0.54, 1.25),
+		Vector3(-1.38 if has_custom_chassis else -1.25, 0.48, -1.28),
+		Vector3(1.38 if has_custom_chassis else 1.25, 0.48, -1.28),
+		Vector3(-1.44 if has_custom_chassis else -1.28, 0.56, 1.24),
+		Vector3(1.44 if has_custom_chassis else 1.28, 0.56, 1.24),
 	]
 	for i in range(4):
 		var w_holder := Node3D.new()
-		w_holder.position = w_positions[i]
-		var wm := CylinderMesh.new()
-		var rad := (0.48 if i < 2 else 0.56) * (1.2 if has_knobby else 1.0)
-		wm.top_radius = rad
-		wm.bottom_radius = rad
-		wm.height = 0.55 if has_knobby else 0.42
-		var w_inst := MeshInstance3D.new()
-		w_inst.mesh = wm
-		w_inst.material_override = tire_mat
-		w_inst.rotation_degrees.z = 90.0
-		w_holder.add_child(w_inst)
+		var rad := (0.49 if i < 2 else 0.57) * (1.22 if has_knobby else 1.0)
+		var w_pos: Vector3 = w_positions[i]
+		w_pos.y = rad
+		w_holder.position = w_pos
+		var wheel_rot := Vector3(0.0, -90.0 if (i % 2 == 0) else 90.0, 0.0)
+		var wheel_model := ModelLibrary.instantiate("wasteland_wheel", Vector3(0.0, rad * 2.0, 0.0), wheel_rot, false)
+		if wheel_model != null:
+			w_holder.add_child(wheel_model)
+		else:
+			var wm := CylinderMesh.new()
+			wm.top_radius = rad
+			wm.bottom_radius = rad
+			wm.height = 0.55 if has_knobby else 0.42
+			var w_inst := MeshInstance3D.new()
+			w_inst.mesh = wm
+			w_inst.material_override = tire_mat
+			w_inst.rotation_degrees.z = 90.0
+			w_holder.add_child(w_inst)
 		rig_root.add_child(w_holder)
 		_wheels.append(w_holder)
 
-	# Twin Exhaust Pipes + Blue Nitro Flame Cones
+	# Twin Exhaust Pipes (primitive fallback only) + Blue Nitro Flame Cones
 	var flame_mat := StandardMaterial3D.new()
 	flame_mat.albedo_color = Color(0.2, 0.78, 1.0)
 	flame_mat.emission_enabled = true
 	flame_mat.emission = Color(0.15, 0.75, 1.0)
 	flame_mat.emission_energy_multiplier = 3.5
 	for x_side in [-0.65, 0.65]:
-		var pipe := MeshInstance3D.new()
-		var pm := CylinderMesh.new()
-		pm.top_radius = 0.14
-		pm.bottom_radius = 0.16
-		pm.height = 0.85
-		pipe.mesh = pm
-		pipe.material_override = iron_mat
-		pipe.rotation_degrees.x = 75.0
-		pipe.position = Vector3(x_side, 0.92, 2.05)
-		rig_root.add_child(pipe)
+		if not has_custom_chassis:
+			var pipe := MeshInstance3D.new()
+			var pm := CylinderMesh.new()
+			pm.top_radius = 0.14
+			pm.bottom_radius = 0.16
+			pm.height = 0.85
+			pipe.mesh = pm
+			pipe.material_override = iron_mat
+			pipe.rotation_degrees.x = 75.0
+			pipe.position = Vector3(x_side, 0.92, 2.05)
+			rig_root.add_child(pipe)
 
 		var flame := MeshInstance3D.new()
 		var fm := CylinderMesh.new()
@@ -244,9 +265,9 @@ func rebuild_rig_visuals() -> void:
 	armor_mat.metallic = 0.8
 	armor_mat.roughness = 0.42
 	var armor_positions := [
-		{"pos": Vector3(-1.22, 0.88, 0.0), "size": Vector3(0.18, 0.65, 2.4)},
-		{"pos": Vector3(1.22, 0.88, 0.0), "size": Vector3(0.18, 0.65, 2.4)},
-		{"pos": Vector3(0.0, 0.92, -2.02), "size": Vector3(2.1, 0.55, 0.2)},
+		{"pos": Vector3(-1.46 if has_custom_chassis else -1.22, 0.88, 0.0), "size": Vector3(0.18, 0.65, 2.4)},
+		{"pos": Vector3(1.46 if has_custom_chassis else 1.22, 0.88, 0.0), "size": Vector3(0.18, 0.65, 2.4)},
+		{"pos": Vector3(0.0, 0.92, -2.18 if has_custom_chassis else -2.02), "size": Vector3(2.1, 0.55, 0.2)},
 	]
 	var armor_count: int = loadout.get("armor", 0)
 	for i in range(3):
@@ -308,6 +329,21 @@ func rebuild_rig_visuals() -> void:
 func _build_front_weapon_mesh(weapon_id: String) -> void:
 	if weapon_id == "":
 		return
+
+	# Use Meshy GLB assets where available
+	if weapon_id == "spiked_plow":
+		var plow_model := ModelLibrary.instantiate("spiked_plow", Vector3(2.85, 0.0, 0.0), Vector3(0.0, 180.0, 0.0), true)
+		if plow_model != null:
+			plow_model.position = Vector3(0.0, 0.14, -2.35)
+			rig_root.add_child(plow_model)
+			return
+	elif weapon_id == "scrap_cannon":
+		var cannon_model := ModelLibrary.instantiate("scrap_cannon", Vector3(0.0, 0.0, 1.75), Vector3(0.0, -90.0, 0.0), true)
+		if cannon_model != null:
+			cannon_model.position = Vector3(0.58, 1.12, -1.55)
+			rig_root.add_child(cannon_model)
+			return
+
 	var item := ItemCatalog.get_item(weapon_id)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = item.get("color", Color(0.7, 0.4, 0.2))
@@ -371,6 +407,14 @@ func _build_rear_weapon_mesh(weapon_id: String) -> void:
 func _build_roof_weapon_mesh(weapon_id: String) -> void:
 	if weapon_id == "":
 		return
+
+	if weapon_id == "bridge_mortar":
+		var mortar_model := ModelLibrary.instantiate("bridge_mortar", Vector3(0.0, 1.35, 0.0), Vector3(0.0, -90.0, 0.0), true)
+		if mortar_model != null:
+			mortar_model.position = Vector3(0.0, 1.98, 0.20)
+			rig_root.add_child(mortar_model)
+			return
+
 	var item := ItemCatalog.get_item(weapon_id)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = item.get("color", Color(0.9, 0.3, 0.1))

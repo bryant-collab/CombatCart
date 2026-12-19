@@ -207,23 +207,27 @@ class PersistentHazard extends Node3D:
 		add_child(m)
 
 	func _build_mine() -> void:
-		var body := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.85
-		cm.bottom_radius = 1.05
-		cm.height = 0.35
-		body.mesh = cm
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.28, 0.25, 0.23)
-		mat.metallic = 0.6
-		body.material_override = mat
-		body.position.y = 0.18
-		add_child(body)
+		var mine_model := ModelLibrary.instantiate("wasteland_mine", Vector3(2.15, 0.0, 0.0), Vector3.ZERO, true)
+		if mine_model != null:
+			add_child(mine_model)
+		else:
+			var body := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.85
+			cm.bottom_radius = 1.05
+			cm.height = 0.35
+			body.mesh = cm
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Color(0.28, 0.25, 0.23)
+			mat.metallic = 0.6
+			body.material_override = mat
+			body.position.y = 0.18
+			add_child(body)
 
 		_blink_mesh = MeshInstance3D.new()
 		var sm := SphereMesh.new()
-		sm.radius = 0.26
-		sm.height = 0.52
+		sm.radius = 0.22
+		sm.height = 0.44
 		_blink_mesh.mesh = sm
 		var bmat := StandardMaterial3D.new()
 		bmat.albedo_color = Color(1.0, 0.15, 0.1)
@@ -231,7 +235,7 @@ class PersistentHazard extends Node3D:
 		bmat.emission = Color(1.0, 0.12, 0.08)
 		bmat.emission_energy_multiplier = 3.0
 		_blink_mesh.material_override = bmat
-		_blink_mesh.position.y = 0.42
+		_blink_mesh.position.y = 0.62 if mine_model != null else 0.42
 		add_child(_blink_mesh)
 
 	func _build_smoke() -> void:
@@ -272,6 +276,12 @@ class ScrapPickup extends Node3D:
 		value = p_value
 		is_cache = p_is_cache
 
+		var target_h := 1.45 if p_is_cache else 0.92
+		var cache_model := ModelLibrary.instantiate("scrap_cache", Vector3(0.0, target_h, 0.0), Vector3.ZERO, false)
+		if cache_model != null:
+			add_child(cache_model)
+			return
+
 		var m := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(1.15, 0.85, 1.15) if p_is_cache else Vector3(0.65, 0.55, 0.65)
@@ -310,34 +320,43 @@ class ScavengerTurret extends Node3D:
 	var _laser: MeshInstance3D = null
 	var _beep_cd: float = 0.0
 
+	var _uses_custom_model: bool = false
+
 	func setup(p_pos: Vector3) -> void:
 		position = p_pos
-		var base := MeshInstance3D.new()
-		var bm := CylinderMesh.new()
-		bm.top_radius = 1.0
-		bm.bottom_radius = 1.6
-		bm.height = 4.2
-		base.mesh = bm
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.36, 0.22, 0.16)
-		mat.metallic = 0.6
-		base.material_override = mat
-		base.position.y = 2.1
-		add_child(base)
+		var turret_model := ModelLibrary.instantiate("scavenger_turret", Vector3(0.0, 5.2, 0.0), Vector3(0.0, 180.0, 0.0), true)
+		_uses_custom_model = turret_model != null
+		if _uses_custom_model:
+			_head = Node3D.new()
+			add_child(_head)
+			_head.add_child(turret_model)
+		else:
+			var base := MeshInstance3D.new()
+			var bm := CylinderMesh.new()
+			bm.top_radius = 1.0
+			bm.bottom_radius = 1.6
+			bm.height = 4.2
+			base.mesh = bm
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Color(0.36, 0.22, 0.16)
+			mat.metallic = 0.6
+			base.material_override = mat
+			base.position.y = 2.1
+			add_child(base)
 
-		_head = Node3D.new()
-		_head.position.y = 4.4
-		add_child(_head)
+			_head = Node3D.new()
+			_head.position.y = 4.4
+			add_child(_head)
 
-		var pod := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(1.5, 1.1, 2.0)
-		pod.mesh = pm
-		var pmat := StandardMaterial3D.new()
-		pmat.albedo_color = Color(0.68, 0.22, 0.12)
-		pmat.metallic = 0.55
-		pod.material_override = pmat
-		_head.add_child(pod)
+			var pod := MeshInstance3D.new()
+			var pm := BoxMesh.new()
+			pm.size = Vector3(1.5, 1.1, 2.0)
+			pod.mesh = pm
+			var pmat := StandardMaterial3D.new()
+			pmat.albedo_color = Color(0.68, 0.22, 0.12)
+			pmat.metallic = 0.55
+			pod.material_override = pmat
+			_head.add_child(pod)
 
 		_laser = MeshInstance3D.new()
 		var lm := BoxMesh.new()
@@ -349,7 +368,7 @@ class ScavengerTurret extends Node3D:
 		lmat.emission = Color(1.0, 0.1, 0.05)
 		lmat.emission_energy_multiplier = 3.5
 		_laser.material_override = lmat
-		_laser.position = Vector3(0, 0, -16.0)
+		_laser.position = Vector3(0.0, 4.15 if _uses_custom_model else 0.0, -16.0)
 		_laser.visible = false
 		_head.add_child(_laser)
 
@@ -366,7 +385,12 @@ class ScavengerTurret extends Node3D:
 			var dist := global_position.distance_to(leader_kart.global_position)
 			if dist < 52.0 and fire_cooldown <= 0.0:
 				locked_target = leader_kart
-				_head.look_at(leader_kart.global_position + Vector3(0, 0.9, 0), Vector3.UP)
+				if _uses_custom_model:
+					var flat_target := Vector3(leader_kart.global_position.x, global_position.y, leader_kart.global_position.z)
+					if flat_target.distance_squared_to(global_position) > 0.01:
+						_head.look_at(flat_target, Vector3.UP)
+				else:
+					_head.look_at(leader_kart.global_position + Vector3(0, 0.9, 0), Vector3.UP)
 				_laser.visible = true
 				lock_timer += dt
 				if _beep_cd <= 0.0:
