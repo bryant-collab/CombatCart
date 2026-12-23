@@ -4,11 +4,11 @@ func _ready() -> void:
 	print("=== COMBATCART SMOKE TEST ===")
 
 	# 0. Verify Meshy GLB models load via ModelLibrary
-	for model_id in ["war_kart_chassis", "wasteland_wheel", "scrap_cannon", "spiked_plow", "bridge_mortar", "scavenger_turret", "scrap_cache", "wasteland_mine"]:
+	for model_id in ["war_kart_chassis", "wasteland_wheel", "scrap_cannon", "spiked_plow", "bridge_mortar", "scavenger_turret", "scrap_cache", "wasteland_mine", "mesa_1"]:
 		var inst := ModelLibrary.instantiate(model_id, Vector3(0.0, 1.0, 0.0))
 		assert(inst != null, "Expected GLB model to load: " + model_id)
 		inst.free()
-	print("[PASS] All 8 Meshy GLB models loaded via ModelLibrary")
+	print("[PASS] All 9 GLB models loaded via ModelLibrary")
 
 	# 1. Lobby Code encode/decode
 	var code := NetworkManager.encode_lobby_code("192.168.1.42", 28765)

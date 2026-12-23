@@ -1179,7 +1179,9 @@ func _build_scenery(rng: RandomNumberGenerator) -> void:
 		lamp.position = Vector3(0, 8.5, 0)
 		arch.add_child(lamp)
 
-	# Sculpted multi-tiered stratified wasteland mesas & jagged rock spires across expanded desert
+	# Wasteland mesas & jagged rock spires across expanded desert:
+	# mesa_1.glb replaces the dynamically generated mesa mesh, with the
+	# sculpted procedural mesh kept as a fallback when the GLB is unavailable.
 	for _i in range(88):
 		var angle := rng.randf() * TAU
 		var dist := rng.randf_range(40.0, track_radius + 260.0)
@@ -1189,12 +1191,27 @@ func _build_scenery(rng: RandomNumberGenerator) -> void:
 		var top_r := rng.randf_range(5.0, 18.0)
 		var bot_r := top_r * rng.randf_range(1.45, 2.10)
 		var h := rng.randf_range(12.0, 48.0)
-		var mesa := MeshInstance3D.new()
-		mesa.mesh = _create_sculpted_mesa_mesh(top_r, bot_r, h, rng)
-		mesa.material_override = mesa_mat
-		mesa.position = candidate + Vector3(0, -0.35, 0)
-		mesa.rotation.y = rng.randf() * TAU
-		add_child(mesa)
+		# Match the procedural mesa's base skirt diameter (2 * bot_r * 1.18)
+		# along mesa_1's long Z axis while capping the mesa at the rolled height.
+		var mesa_model := ModelLibrary.instantiate(
+			"mesa_1",
+			Vector3(0.0, h, bot_r * 2.36),
+			Vector3.ZERO,
+			true,
+			ground_col,
+			0.3
+		)
+		if mesa_model != null:
+			mesa_model.position = candidate + Vector3(0, -0.35, 0)
+			mesa_model.rotation.y = rng.randf() * TAU
+			add_child(mesa_model)
+		else:
+			var mesa := MeshInstance3D.new()
+			mesa.mesh = _create_sculpted_mesa_mesh(top_r, bot_r, h, rng)
+			mesa.material_override = mesa_mat
+			mesa.position = candidate + Vector3(0, -0.35, 0)
+			mesa.rotation.y = rng.randf() * TAU
+			add_child(mesa)
 
 	# Wasteland roadside props distributed around full 2x track
 	var drum_mesh := CylinderMesh.new()
