@@ -1,0 +1,17 @@
+# Godot 4 generated cache (rebuilt locally on import)
+.godot/
+
+# Godot-specific generated files
+.import/
+export.cfg
+export_presets.cfg
+*.translation
+
+# Mono / C# generated files
+.mono/
+data_*/
+mono_crash.*.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
